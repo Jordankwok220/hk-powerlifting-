@@ -32,8 +32,29 @@ import {
   Dumbbell,
   Volume2,
   VolumeX,
+  Cloud,
+  CloudOff,
 } from 'lucide-react';
 import { EXERCISES, PROGRAM_TEMPLATES } from '@/data/hkData';
+import { getSupabaseClient } from '@/lib/supabase';
+import { useAuth } from './AuthContext';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isUuid(id: string): boolean {
+  return UUID_REGEX.test(id);
+}
+
+function newUuid(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 
 function playRestCompleteBeep() {
   try {
@@ -125,11 +146,13 @@ interface Props {
 }
 
 export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
+  const { user } = useAuth();
   const t = DICTIONARY[locale];
   const isZh = locale === 'zh-HK';
 
   const [sessions, setSessions] = useState<WorkoutSession[]>(INITIAL_SESSIONS);
   const [customExercises, setCustomExercises] = useState<CustomExercise[]>([]);
+  const [syncStatus, setSyncStatus] = useState<'local' | 'syncing' | 'synced'>('local');
   const [viewMode, setViewMode] = useState<'calendar' | 'day'>('calendar');
   const [todayStr, setTodayStr] = useState<string>(DEFAULT_DATE_FALLBACK);
   const [selectedDate, setSelectedDate] = useState<string>(DEFAULT_DATE_FALLBACK);
@@ -164,6 +187,8 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
   const [timerSeconds, setTimerSeconds] = useState<number>(180);
   const [timerRunning, setTimerRunning] = useState<boolean>(false);
   const [timerSoundEnabled, setTimerSoundEnabled] = useState<boolean>(true);
+
+  const isCloudUser = Boolean(getSupabaseClient() && user && !user.id.startsWith('demo-'));
 
   useEffect(() => {
     const now = new Date();
@@ -201,6 +226,144 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
     }
   }, [sessions, customExercises, hydrated]);
 
+  // Pull & merge Supabase cloud workout_sets + custom_exercises when signed in
+  useEffect(() => {
+    if (!hydrated) return;
+    const supabase = getSupabaseClient();
+    if (!supabase || !user || user.id.startsWith('demo-')) {
+      setSyncStatus('local');
+      return;
+    }
+
+    let cancelled = false;
+    const syncFromCloud = async () => {
+      setSyncStatus('syncing');
+      try {
+        const [{ data: exRows }, { data: setRows }] = await Promise.all([
+          supabase.from('custom_exercises').select('*').eq('user_id', user.id).order('created_at', { ascending: true }),
+          supabase
+            .from('workout_sets')
+            .select('*')
+            .eq('user_id', user.id)
+            .order('workout_date', { ascending: false })
+            .order('created_at', { ascending: false }),
+        ]);
+
+        if (cancelled) return;
+
+        // 1. Merge custom_exercises
+        const cloudExercises: CustomExercise[] = (exRows || []).map((row) => ({
+          id: row.id,
+          nameZh: row.name_zh,
+          nameEn: row.name_en,
+          tier: row.category === 'main' ? 'main' : 'accessory',
+          category: row.sbd_link === 'none' ? 'accessory' : row.sbd_link,
+          isCustom: true,
+        }));
+        const cloudExIds = new Set(cloudExercises.map((e) => e.id));
+        const localUnsyncedEx = customExercises.filter((e) => !cloudExIds.has(e.id));
+        if (localUnsyncedEx.length > 0) {
+          const normalizedEx = localUnsyncedEx.map((e) => ({ ...e, id: isUuid(e.id) ? e.id : newUuid() }));
+          await supabase.from('custom_exercises').upsert(
+            normalizedEx.map((e) => ({
+              id: e.id,
+              user_id: user.id,
+              name_zh: e.nameZh,
+              name_en: e.nameEn,
+              category: e.tier,
+              sbd_link: e.category === 'accessory' ? 'none' : e.category,
+            })),
+          );
+          if (!cancelled) setCustomExercises([...cloudExercises, ...normalizedEx]);
+        } else if (cloudExercises.length > 0) {
+          setCustomExercises(cloudExercises);
+        }
+
+        // 2. Merge workout_sets grouped by workout_date
+        const cloudSetIds = new Set((setRows || []).map((r) => r.id));
+        const byDate = new Map<string, LoggedSet[]>();
+        for (const r of setRows || []) {
+          const dateStr = String(r.workout_date).slice(0, 10);
+          const created = r.created_at ? new Date(r.created_at) : null;
+          const ts = created
+            ? `${String(created.getHours()).padStart(2, '0')}:${String(created.getMinutes()).padStart(2, '0')}`
+            : '00:00';
+          const wKg = Number(r.weight_kg) || 0;
+          const repsVal = Number(r.reps) || 1;
+          const rpeVal = Number(r.rpe) || 8;
+          const item: LoggedSet = {
+            id: r.id,
+            exerciseId: r.exercise_id,
+            weightKg: wKg,
+            reps: repsVal,
+            rpe: rpeVal,
+            e1rmKg: estimate1RM(wKg, repsVal, rpeVal),
+            isWarmup: Boolean(r.is_warmup),
+            gear: Array.isArray(r.gear) ? r.gear : [],
+            note: r.notes || '',
+            timestamp: ts,
+          };
+          const arr = byDate.get(dateStr) || [];
+          arr.push(item);
+          byDate.set(dateStr, arr);
+        }
+
+        // Push any local-only sets (logged offline before sign-in) up to cloud
+        const localToPush: Array<Record<string, unknown>> = [];
+        for (const sess of sessions) {
+          for (const s of sess.sets) {
+            if (!cloudSetIds.has(s.id)) {
+              const uid = isUuid(s.id) ? s.id : newUuid();
+              const exMeta = [...EXERCISES, ...cloudExercises].find((e) => e.id === s.exerciseId);
+              localToPush.push({
+                id: uid,
+                user_id: user.id,
+                workout_date: sess.date,
+                exercise_id: s.exerciseId,
+                exercise_name: exMeta ? exMeta.nameZh : s.exerciseId,
+                lift_group: exMeta ? exMeta.category : 'accessory',
+                category: exMeta && exMeta.category !== 'accessory' ? 'main' : 'accessory',
+                is_warmup: s.isWarmup,
+                weight_kg: s.weightKg,
+                reps: s.reps,
+                rpe: s.rpe,
+                gear: s.gear,
+                notes: s.note,
+              });
+              const arr = byDate.get(sess.date) || [];
+              arr.push({ ...s, id: uid });
+              byDate.set(sess.date, arr);
+            }
+          }
+        }
+        if (localToPush.length > 0) {
+          await supabase.from('workout_sets').upsert(localToPush);
+        }
+
+        if (!cancelled) {
+          const mergedSessions: WorkoutSession[] = Array.from(byDate.entries())
+            .sort((a, b) => b[0].localeCompare(a[0]))
+            .map(([date, sets]) => ({
+              id: `sess-${date}`,
+              date,
+              blockLabel: `${date.slice(5)} ${isZh ? '訓練' : 'Session'}`,
+              sets,
+            }));
+          setSessions(mergedSessions);
+          setSyncStatus('synced');
+        }
+      } catch {
+        if (!cancelled) setSyncStatus('local');
+      }
+    };
+
+    syncFromCloud();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id, hydrated]);
+
   const allExercises = useMemo<CustomExercise[]>(() => {
     const builtIn: CustomExercise[] = EXERCISES.map((e) => ({
       ...e,
@@ -213,12 +376,40 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
   const mainExercises = useMemo(() => allExercises.filter((e) => e.tier === 'main'), [allExercises]);
   const accessoryExercises = useMemo(() => allExercises.filter((e) => e.tier === 'accessory'), [allExercises]);
 
+  const syncUpsertSets = (dateStr: string, setsToSync: LoggedSet[]) => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !user || user.id.startsWith('demo-')) return;
+    const rows = setsToSync.map((s) => {
+      const exMeta = allExercises.find((e) => e.id === s.exerciseId);
+      return {
+        id: s.id,
+        user_id: user.id,
+        workout_date: dateStr,
+        exercise_id: s.exerciseId,
+        exercise_name: exMeta ? exMeta.nameZh : s.exerciseId,
+        lift_group: exMeta ? exMeta.category : 'accessory',
+        category: exMeta ? exMeta.tier : 'accessory',
+        is_warmup: s.isWarmup,
+        weight_kg: s.weightKg,
+        reps: s.reps,
+        rpe: s.rpe,
+        gear: s.gear,
+        notes: s.note,
+      };
+    });
+    setSyncStatus('syncing');
+    supabase
+      .from('workout_sets')
+      .upsert(rows)
+      .then(() => setSyncStatus('synced'));
+  };
+
   const handleAddCustomExercise = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = newExName.trim();
     if (!trimmed) return;
     const created: CustomExercise = {
-      id: `custom-ex-${Date.now()}`,
+      id: newUuid(),
       nameZh: trimmed,
       nameEn: trimmed,
       tier: newExTier,
@@ -226,6 +417,21 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
       isCustom: true,
     };
     setCustomExercises((prev) => [...prev, created]);
+    const supabase = getSupabaseClient();
+    if (supabase && user && !user.id.startsWith('demo-')) {
+      setSyncStatus('syncing');
+      supabase
+        .from('custom_exercises')
+        .upsert({
+          id: created.id,
+          user_id: user.id,
+          name_zh: created.nameZh,
+          name_en: created.nameEn,
+          category: created.tier,
+          sbd_link: created.category === 'accessory' ? 'none' : created.category,
+        })
+        .then(() => setSyncStatus('synced'));
+    }
     setExerciseId(created.id);
     setNewExName('');
     setShowExModal(false);
@@ -234,6 +440,10 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
 
   const handleDeleteCustomExercise = (id: string) => {
     setCustomExercises((prev) => prev.filter((x) => x.id !== id));
+    const supabase = getSupabaseClient();
+    if (supabase && user && !user.id.startsWith('demo-') && isUuid(id)) {
+      supabase.from('custom_exercises').delete().eq('id', id).eq('user_id', user.id).then(() => {});
+    }
     if (exerciseId === id) setExerciseId('comp-squat');
   };
 
@@ -336,7 +546,7 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
   const handleLogSet = () => {
     if (currentWeightKg <= 0 || reps <= 0) return;
     const newSet: LoggedSet = {
-      id: `set-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: newUuid(),
       exerciseId,
       weightKg: Number(currentWeightKg.toFixed(2)),
       reps,
@@ -348,6 +558,7 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
       timestamp: nowTime(),
     };
     updateSelectedDateSets((prev) => [newSet, ...prev]);
+    syncUpsertSets(selectedDate, [newSet]);
     setNoteInput('');
     if (!isWarmup) {
       setTimerSeconds(180);
@@ -358,15 +569,30 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
   const handleDuplicateSet = (setToCopy: LoggedSet) => {
     const copy: LoggedSet = {
       ...setToCopy,
-      id: `copy-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      id: newUuid(),
       timestamp: nowTime(),
     };
     updateSelectedDateSets((prev) => [copy, ...prev]);
+    syncUpsertSets(selectedDate, [copy]);
     if (!copy.isWarmup) {
       setTimerSeconds(180);
       setTimerRunning(true);
     }
     showToast(isZh ? '已複製上一組' : 'Set duplicated');
+  };
+
+  const handleDeleteSet = (setId: string) => {
+    updateSelectedDateSets((prev) => prev.filter((x) => x.id !== setId));
+    const supabase = getSupabaseClient();
+    if (supabase && user && !user.id.startsWith('demo-') && isUuid(setId)) {
+      setSyncStatus('syncing');
+      supabase
+        .from('workout_sets')
+        .delete()
+        .eq('id', setId)
+        .eq('user_id', user.id)
+        .then(() => setSyncStatus('synced'));
+    }
   };
 
   const handleGenerateBackoff = () => {
@@ -389,18 +615,29 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
       setConfirmDeleteDate(selectedDate);
       return;
     }
-    setSessions((prev) => prev.filter((s) => s.date !== selectedDate));
+    const targetDate = selectedDate;
+    setSessions((prev) => prev.filter((s) => s.date !== targetDate));
+    const supabase = getSupabaseClient();
+    if (supabase && user && !user.id.startsWith('demo-')) {
+      setSyncStatus('syncing');
+      supabase
+        .from('workout_sets')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('workout_date', targetDate)
+        .then(() => setSyncStatus('synced'));
+    }
     setConfirmDeleteDate(null);
     setViewMode('calendar');
-    showToast(isZh ? `已刪除 ${selectedDate} 訓練紀錄` : `Deleted ${selectedDate}`);
+    showToast(isZh ? `已刪除 ${targetDate} 訓練紀錄` : `Deleted ${targetDate}`);
   };
 
   const handleApplyTemplate = (templateId: string) => {
     const tpl = PROGRAM_TEMPLATES.find((p) => p.id === templateId);
     if (!tpl) return;
     const ts = nowTime();
-    const generated: LoggedSet[] = tpl.sets.map((s, idx) => ({
-      id: `tpl-${Date.now()}-${idx}`,
+    const generated: LoggedSet[] = tpl.sets.map((s) => ({
+      id: newUuid(),
       exerciseId: s.exerciseId,
       weightKg: s.weightKg,
       reps: s.reps,
@@ -412,6 +649,7 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
       timestamp: ts,
     }));
     updateSelectedDateSets((prev) => [...generated, ...prev]);
+    syncUpsertSets(selectedDate, generated);
     setShowTemplates(false);
     showToast(isZh ? '已載入課表範本' : 'Template loaded');
   };
@@ -579,7 +817,29 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
       <div className="space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-white">{t.train.title}</h1>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-2xl font-bold tracking-tight text-white">{t.train.title}</h1>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                  isCloudUser
+                    ? 'bg-emerald-500/15 text-emerald-300'
+                    : 'bg-white/5 text-[#9aa3b2]'
+                }`}
+              >
+                {isCloudUser ? <Cloud className="h-3 w-3" /> : <CloudOff className="h-3 w-3" />}
+                {syncStatus === 'syncing'
+                  ? isZh
+                    ? '雲端同步中...'
+                    : 'Syncing...'
+                  : syncStatus === 'synced'
+                    ? isZh
+                      ? '雲端已同步'
+                      : 'Cloud Synced'
+                    : isZh
+                      ? '本機離線儲存'
+                      : 'Local Offline'}
+              </span>
+            </div>
             <p className="mt-1 text-sm text-[#9aa3b2]">
               {isZh ? '點擊日曆日期進入記錄，當日完成訓練自動變綠格' : 'Tap any date to log sets — trained days turn green'}
             </p>
@@ -1215,7 +1475,7 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => updateSelectedDateSets((prev) => prev.filter((x) => x.id !== s.id))}
+                      onClick={() => handleDeleteSet(s.id)}
                       className="rounded-md p-1.5 text-[#6b7485] hover:bg-red-500/10 hover:text-red-400"
                       aria-label="Delete set"
                     >
@@ -1509,3 +1769,4 @@ function SbdTrendChart({
     </div>
   );
 }
+
