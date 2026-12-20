@@ -86,8 +86,17 @@ export interface SbdBestKg {
   deadlift: number;
 }
 
-const STORAGE_KEY = 'hkbarbell_sessions_v2';
-const TODAY_STR = '2026-12-05';
+const STORAGE_KEY = 'hkbarbell_sessions_v3';
+
+function getLocalTodayStr(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+const DEFAULT_DATE_FALLBACK = '2026-12-20';
 
 const GEAR_OPTIONS = [
   { id: 'belt', zh: '腰帶', en: 'Belt' },
@@ -96,199 +105,7 @@ const GEAR_OPTIONS = [
   { id: 'pause', zh: '比賽停頓', en: 'Comp Pause' },
 ];
 
-const INITIAL_SESSIONS: WorkoutSession[] = [
-  {
-    id: 'sess-2026-12-05',
-    date: '2026-12-05',
-    blockLabel: 'Peaking W4 SBD',
-    sets: [
-      {
-        id: 'w4-1',
-        exerciseId: 'comp-squat',
-        weightKg: 140,
-        reps: 3,
-        rpe: 6.5,
-        e1rmKg: estimate1RM(140, 3, 6.5),
-        isWarmup: true,
-        gear: ['sleeves'],
-        note: '最後一組熱身，落底流暢',
-        timestamp: '19:05',
-      },
-      {
-        id: 'w4-2',
-        exerciseId: 'comp-squat',
-        weightKg: 185,
-        reps: 1,
-        rpe: 8,
-        e1rmKg: estimate1RM(185, 1, 8),
-        isWarmup: false,
-        gear: ['belt', 'sleeves'],
-        note: 'Top Single，深度穩過白燈',
-        timestamp: '19:15',
-      },
-      {
-        id: 'w4-3',
-        exerciseId: 'comp-bench',
-        weightKg: 117.5,
-        reps: 2,
-        rpe: 8,
-        e1rmKg: estimate1RM(117.5, 2, 8),
-        isWarmup: false,
-        gear: ['belt', 'pause'],
-        note: '胸口停頓足 1 秒',
-        timestamp: '19:42',
-      },
-      {
-        id: 'w4-4',
-        exerciseId: 'comp-deadlift',
-        weightKg: 227.5,
-        reps: 1,
-        rpe: 8,
-        e1rmKg: estimate1RM(227.5, 1, 8),
-        isWarmup: false,
-        gear: ['belt'],
-        note: 'SBD 模擬賽開把測試',
-        timestamp: '20:10',
-      },
-    ],
-  },
-  {
-    id: 'sess-2026-12-03',
-    date: '2026-12-03',
-    blockLabel: 'Peaking W4 Bench',
-    sets: [
-      {
-        id: 'w4b-1',
-        exerciseId: 'larsen-press',
-        weightKg: 102.5,
-        reps: 4,
-        rpe: 7.5,
-        e1rmKg: estimate1RM(102.5, 4, 7.5),
-        isWarmup: false,
-        gear: ['pause'],
-        note: '控制落槓速度',
-        timestamp: '20:00',
-      },
-    ],
-  },
-  {
-    id: 'sess-2026-12-01',
-    date: '2026-12-01',
-    blockLabel: 'Peaking W4 Squat/DL',
-    sets: [
-      {
-        id: 'w4a-1',
-        exerciseId: 'pause-squat',
-        weightKg: 155,
-        reps: 3,
-        rpe: 7.5,
-        e1rmKg: estimate1RM(155, 3, 7.5),
-        isWarmup: false,
-        gear: ['belt', 'sleeves'],
-        note: '',
-        timestamp: '19:30',
-      },
-      {
-        id: 'w4a-2',
-        exerciseId: 'comp-deadlift',
-        weightKg: 222.5,
-        reps: 2,
-        rpe: 8,
-        e1rmKg: estimate1RM(222.5, 2, 8),
-        isWarmup: false,
-        gear: ['belt'],
-        note: '相撲鎖定乾脆',
-        timestamp: '20:05',
-      },
-    ],
-  },
-  {
-    id: 'sess-2026-11-28',
-    date: '2026-11-28',
-    blockLabel: 'Peaking W3 SBD',
-    sets: [
-      {
-        id: 'w3-1',
-        exerciseId: 'comp-squat',
-        weightKg: 180,
-        reps: 1,
-        rpe: 8,
-        e1rmKg: estimate1RM(180, 1, 8),
-        isWarmup: false,
-        gear: ['belt', 'sleeves'],
-        note: '',
-        timestamp: '19:20',
-      },
-      {
-        id: 'w3-2',
-        exerciseId: 'comp-bench',
-        weightKg: 115,
-        reps: 2,
-        rpe: 8,
-        e1rmKg: estimate1RM(115, 2, 8),
-        isWarmup: false,
-        gear: ['pause'],
-        note: '',
-        timestamp: '19:45',
-      },
-      {
-        id: 'w3-3',
-        exerciseId: 'comp-deadlift',
-        weightKg: 220,
-        reps: 2,
-        rpe: 8,
-        e1rmKg: estimate1RM(220, 2, 8),
-        isWarmup: false,
-        gear: ['belt'],
-        note: '',
-        timestamp: '20:15',
-      },
-    ],
-  },
-  {
-    id: 'sess-2026-11-21',
-    date: '2026-11-21',
-    blockLabel: 'Peaking W2 SBD',
-    sets: [
-      {
-        id: 'w2-1',
-        exerciseId: 'comp-squat',
-        weightKg: 175,
-        reps: 1,
-        rpe: 8,
-        e1rmKg: estimate1RM(175, 1, 8),
-        isWarmup: false,
-        gear: ['belt', 'sleeves'],
-        note: '',
-        timestamp: '19:10',
-      },
-      {
-        id: 'w2-2',
-        exerciseId: 'comp-bench',
-        weightKg: 112.5,
-        reps: 2,
-        rpe: 8,
-        e1rmKg: estimate1RM(112.5, 2, 8),
-        isWarmup: false,
-        gear: ['pause'],
-        note: '',
-        timestamp: '19:35',
-      },
-      {
-        id: 'w2-3',
-        exerciseId: 'comp-deadlift',
-        weightKg: 215,
-        reps: 2,
-        rpe: 8,
-        e1rmKg: estimate1RM(215, 2, 8),
-        isWarmup: false,
-        gear: ['belt'],
-        note: '',
-        timestamp: '20:05',
-      },
-    ],
-  },
-];
+const INITIAL_SESSIONS: WorkoutSession[] = [];
 
 interface CustomExercise {
   id: string;
@@ -314,9 +131,10 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
   const [sessions, setSessions] = useState<WorkoutSession[]>(INITIAL_SESSIONS);
   const [customExercises, setCustomExercises] = useState<CustomExercise[]>([]);
   const [viewMode, setViewMode] = useState<'calendar' | 'day'>('calendar');
-  const [selectedDate, setSelectedDate] = useState<string>(TODAY_STR);
+  const [todayStr, setTodayStr] = useState<string>(DEFAULT_DATE_FALLBACK);
+  const [selectedDate, setSelectedDate] = useState<string>(DEFAULT_DATE_FALLBACK);
   const [calYear, setCalYear] = useState<number>(2026);
-  const [calMonth, setCalMonth] = useState<number>(11); // 0-indexed: 11 = December
+  const [calMonth, setCalMonth] = useState<number>(11);
   const [hydrated, setHydrated] = useState(false);
 
   // Custom exercise modal state
@@ -348,6 +166,12 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
   const [timerSoundEnabled, setTimerSoundEnabled] = useState<boolean>(true);
 
   useEffect(() => {
+    const now = new Date();
+    const realToday = getLocalTodayStr();
+    setTodayStr(realToday);
+    setSelectedDate(realToday);
+    setCalYear(now.getFullYear());
+    setCalMonth(now.getMonth());
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
       if (saved) {
@@ -771,11 +595,11 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
             </button>
             <button
               type="button"
-              onClick={() => openDate(TODAY_STR)}
+              onClick={() => openDate(todayStr)}
               className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-semibold"
             >
               <Dumbbell className="h-3.5 w-3.5" />
-              {isZh ? `今日開操 (${TODAY_STR.slice(5)})` : `Train Today (${TODAY_STR.slice(5)})`}
+              {isZh ? `今日開操 (${todayStr.slice(5)})` : `Train Today (${todayStr.slice(5)})`}
             </button>
           </div>
         </div>
@@ -828,7 +652,7 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
               }
               const sess = sessionByDate.get(cell.dateStr);
               const hasWorkout = Boolean(sess && sess.sets.length > 0);
-              const isToday = cell.dateStr === TODAY_STR;
+              const isToday = cell.dateStr === todayStr;
 
               const cats = new Set<string>();
               if (sess) {
