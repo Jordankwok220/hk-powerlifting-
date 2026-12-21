@@ -871,6 +871,54 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
           </div>
         )}
 
+        {/* First-time Empty State Quick-Start CTA */}
+        {sessions.length === 0 && (
+          <div className="rounded-xl border border-red-500/30 bg-gradient-to-r from-red-600/15 via-[#171b22] to-[#171b22] p-4 space-y-3">
+            <div>
+              <div className="text-sm font-bold text-white">
+                {isZh ? '30 秒開始記錄你嘅第一次 SBD 訓練' : 'Log Your First SBD Session in 30s'}
+              </div>
+              <p className="mt-0.5 text-xs text-[#9aa3b2]">
+                {isZh
+                  ? '完成訓練後月曆會自動亮起綠色格＋SBD 徽章，並自動推算 e1RM 與啟動休息倒數。'
+                  : 'Logged days turn green with SBD badges, auto e1RM tracking, and rest timer alerts.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setExerciseId('comp-squat');
+                  openDate(todayStr);
+                }}
+                className="btn-primary rounded-lg px-3.5 py-2 text-xs font-semibold"
+              >
+                {isZh ? '今日開操：比賽深蹲' : 'Start Squat Today'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExerciseId('comp-bench');
+                  openDate(todayStr);
+                }}
+                className="btn-secondary rounded-lg px-3.5 py-2 text-xs font-semibold"
+              >
+                {isZh ? '今日開操：比賽臥推' : 'Start Bench Today'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setExerciseId('comp-deadlift');
+                  openDate(todayStr);
+                }}
+                className="btn-secondary rounded-lg px-3.5 py-2 text-xs font-semibold"
+              >
+                {isZh ? '今日開操：比賽硬舉' : 'Start Deadlift Today'}
+              </button>
+            </div>
+          </div>
+        )}
+
         {/* Calendar Card */}
         <div className="surface-card rounded-xl p-4 sm:p-5">
           <div className="mb-4 flex items-center justify-between">

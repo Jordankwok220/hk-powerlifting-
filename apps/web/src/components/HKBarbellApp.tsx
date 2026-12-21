@@ -12,16 +12,17 @@ import MeetsRecordsModule from './MeetsRecordsModule';
 import { useAuth } from './AuthContext';
 import AuthModal from './AuthModal';
 
-type NavTab = 'train' | 'tools' | 'gyms' | 'meets';
+type NavTab = 'gyms' | 'tools' | 'train' | 'meets';
 
 export default function HKBarbellApp() {
   const { user, signOut } = useAuth();
-  const [activeTab, setActiveTab] = useState<NavTab>('train');
+  const [activeTab, setActiveTab] = useState<NavTab>('gyms');
   const [locale, setLocale] = useState<Locale>('zh-HK');
   const [unit, setUnit] = useState<WeightUnit>('kg');
   const [syncedSbd, setSyncedSbd] = useState<SbdBestKg>({ squat: 200, bench: 130, deadlift: 245 });
   const [showLegalModal, setShowLegalModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [showQuickHub, setShowQuickHub] = useState(true);
 
   const t = DICTIONARY[locale];
   const isZh = locale === 'zh-HK';
@@ -34,17 +35,58 @@ export default function HKBarbellApp() {
     }
   }, []);
 
-  const navItems: Array<{ id: NavTab; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    { id: 'train', label: t.nav.train, icon: Dumbbell },
-    { id: 'tools', label: t.nav.tools, icon: Calculator },
-    { id: 'gyms', label: t.nav.gyms, icon: MapPin },
-    { id: 'meets', label: t.nav.meets, icon: Trophy },
+  const navItems: Array<{
+    id: NavTab;
+    label: string;
+    shortSubZh: string;
+    shortSubEn: string;
+    badgeZh?: string;
+    badgeEn?: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    {
+      id: 'gyms',
+      label: t.nav.gyms,
+      shortSubZh: '256 間分店 · 健力評分',
+      shortSubEn: '256 Gyms · PL Ratings',
+      badgeZh: '核心',
+      badgeEn: 'Core',
+      icon: MapPin,
+    },
+    {
+      id: 'tools',
+      label: t.nav.tools,
+      shortSubZh: 'IPF 槓片 · GL · RPE',
+      shortSubEn: 'Plates · GL · RPE',
+      icon: Calculator,
+    },
+    {
+      id: 'train',
+      label: t.nav.train,
+      shortSubZh: 'SBD 月曆 · 休息計時',
+      shortSubEn: 'SBD Log · Rest Timer',
+      icon: Dumbbell,
+    },
+    {
+      id: 'meets',
+      label: t.nav.meets,
+      shortSubZh: 'HKWPA 賽程 · 紀錄庫',
+      shortSubEn: 'Meets · HK Records',
+      icon: Trophy,
+    },
   ];
+
+  const switchTab = (tab: NavTab) => {
+    setActiveTab(tab);
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#0d0f12] text-[#f3f5f8]">
       {/* Top Header */}
-      <header className="sticky top-0 z-40 border-b border-white/8 bg-[#0d0f12]/90 backdrop-blur-md">
+      <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0d0f12]/92 backdrop-blur-md">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between px-4">
           <div className="flex items-center gap-2.5">
             {/* Minimalist IPF Plate Mark */}
@@ -60,7 +102,7 @@ export default function HKBarbellApp() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {/* KG / LB toggle */}
             <button
               type="button"
@@ -76,7 +118,7 @@ export default function HKBarbellApp() {
               type="button"
               id="btn-toggle-locale"
               onClick={() => setLocale((l) => (l === 'zh-HK' ? 'en' : 'zh-HK'))}
-              className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
+              className="btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
             >
               <Globe className="h-3.5 w-3.5 text-[#9aa3b2]" />
               {locale === 'zh-HK' ? 'EN' : '繁中'}
@@ -100,7 +142,7 @@ export default function HKBarbellApp() {
                   title={user.email}
                   className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold"
                 >
-                  <span className="max-w-[84px] truncate">{user.display_name}</span>
+                  <span className="max-w-[72px] truncate sm:max-w-[84px]">{user.display_name}</span>
                   <LogOut className="h-3.5 w-3.5 text-[#9aa3b2]" />
                 </button>
               </div>
@@ -120,7 +162,7 @@ export default function HKBarbellApp() {
       </header>
 
       {/* Main Content Layout */}
-      <div className="mx-auto flex max-w-6xl gap-6 px-4 pb-24 pt-6 md:pb-12">
+      <div className="mx-auto flex max-w-6xl gap-6 px-4 pb-32 pt-4 md:pb-12 md:pt-6">
         {/* Desktop Left Sidebar */}
         <aside className="hidden w-52 shrink-0 md:block">
           <nav className="sticky top-20 space-y-1">
@@ -132,15 +174,26 @@ export default function HKBarbellApp() {
                   key={item.id}
                   type="button"
                   id={`nav-desktop-${item.id}`}
-                  onClick={() => setActiveTab(item.id)}
-                  className={`flex w-full items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
+                  onClick={() => switchTab(item.id)}
+                  className={`flex w-full items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-semibold transition ${
                     isActive
                       ? 'bg-red-600 text-white'
                       : 'text-[#9aa3b2] hover:bg-[#171b22] hover:text-white'
                   }`}
                 >
-                  <Icon className="h-4 w-4" />
-                  {item.label}
+                  <span className="flex items-center gap-3">
+                    <Icon className="h-4 w-4" />
+                    {item.label}
+                  </span>
+                  {item.badgeZh && (
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                        isActive ? 'bg-white/20 text-white' : 'bg-red-600/20 text-red-400'
+                      }`}
+                    >
+                      {isZh ? item.badgeZh : item.badgeEn}
+                    </span>
+                  )}
                 </button>
               );
             })}
@@ -166,7 +219,77 @@ export default function HKBarbellApp() {
         </aside>
 
         {/* Active Module Viewport */}
-        <main className="min-w-0 flex-1">
+        <main className="min-w-0 flex-1 space-y-5">
+          {/* Mobile-First Instant 4-Feature Quick-Launch Hub (First-3-Second Hook) */}
+          {showQuickHub && (
+            <section
+              aria-label="Quick Launch"
+              className="relative overflow-hidden rounded-2xl border border-white/12 bg-gradient-to-br from-[#191f2a] via-[#131720] to-[#0f1218] p-3.5 shadow-lg sm:p-4"
+            >
+              <div className="mb-3 flex items-start justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-red-400">
+                    <span className="inline-block h-1.5 w-1.5 rounded-full bg-red-500" />
+                    {isZh ? '香港健力免費工具箱 · 免下載即用' : 'HK Powerlifting Free Hub'}
+                  </div>
+                  <p className="mt-0.5 text-xs text-[#c7cfdc]">
+                    {isZh
+                      ? '揀選你想用嘅功能 — 查全港 256 間場地評分、計 IPF 槓片配重或記錄 SBD'
+                      : 'Jump straight into 256 HK gym ratings, IPF plate math, SBD log or HKWPA meets'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowQuickHub(false)}
+                  aria-label="Hide quick menu"
+                  className="rounded-lg p-1 text-[#6b7485] hover:bg-white/5 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => switchTab(item.id)}
+                      className={`group flex flex-col items-start rounded-xl border p-3 text-left transition active:scale-[0.98] ${
+                        isActive
+                          ? 'border-red-500/70 bg-red-600/20 shadow-[0_0_20px_rgba(220,38,38,0.18)]'
+                          : 'border-white/10 bg-[#0d1016]/80 hover:border-white/25 hover:bg-[#171c26]'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1">
+                        <span
+                          className={`inline-flex h-8 w-8 items-center justify-center rounded-lg ${
+                            isActive
+                              ? 'bg-red-600 text-white'
+                              : 'bg-white/8 text-[#d4dae4] group-hover:bg-white/15 group-hover:text-white'
+                          }`}
+                        >
+                          <Icon className="h-4 w-4" />
+                        </span>
+                        {item.badgeZh && (
+                          <span className="rounded-full bg-red-500/20 px-2 py-0.5 text-[10px] font-bold text-red-300">
+                            {isZh ? item.badgeZh : item.badgeEn}
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-2 text-sm font-bold text-white">{item.label}</div>
+                      <div className="mt-0.5 text-[11px] leading-tight text-[#9aa3b2]">
+                        {isZh ? item.shortSubZh : item.shortSubEn}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+
           {activeTab === 'train' && (
             <TrainingModule locale={locale} unit={unit} onSyncSbdBest={setSyncedSbd} />
           )}
@@ -194,9 +317,12 @@ export default function HKBarbellApp() {
         </main>
       </div>
 
-      {/* Mobile Bottom 4-Tab Bar */}
-      <nav className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/10 bg-[#0d0f12]/95 backdrop-blur-md md:hidden">
-        <div className="grid grid-cols-4">
+      {/* High-Visibility iPhone-Optimized Bottom 4-Tab Bar */}
+      <nav
+        aria-label="Bottom Navigation"
+        className="fixed bottom-0 left-0 right-0 z-40 border-t border-white/15 bg-[#131822]/96 px-2 pt-2 pb-[calc(0.65rem+env(safe-area-inset-bottom))] shadow-[0_-10px_30px_rgba(0,0,0,0.78)] backdrop-blur-xl md:hidden"
+      >
+        <div className="mx-auto grid max-w-md grid-cols-4 gap-1.5">
           {navItems.map((item) => {
             const Icon = item.icon;
             const isActive = activeTab === item.id;
@@ -205,13 +331,20 @@ export default function HKBarbellApp() {
                 key={item.id}
                 type="button"
                 id={`nav-mobile-${item.id}`}
-                onClick={() => setActiveTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-1 py-2.5 text-[11px] font-medium ${
-                  isActive ? 'text-red-500' : 'text-[#9aa3b2]'
+                onClick={() => switchTab(item.id)}
+                className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-2 transition active:scale-95 ${
+                  isActive
+                    ? 'bg-red-600/20 text-white ring-1 ring-red-500/50'
+                    : 'text-[#b8c1d1] hover:bg-white/5 hover:text-white'
                 }`}
               >
-                <Icon className="h-4 w-4" />
-                <span className="truncate">{item.label}</span>
+                {isActive && (
+                  <span className="absolute top-0 h-0.5 w-8 rounded-full bg-red-500" />
+                )}
+                <Icon className={`h-6 w-6 ${isActive ? 'text-red-400' : 'text-[#b8c1d1]'}`} />
+                <span className="text-[12px] font-bold leading-none tracking-tight">
+                  {item.label}
+                </span>
               </button>
             );
           })}
