@@ -10,6 +10,7 @@ interface AuthContextValue {
   signInWithPassword: (email: string, password: string) => Promise<{ error?: string }>;
   signUpWithPassword: (email: string, password: string, displayName: string) => Promise<{ error?: string; needsConfirm?: boolean }>;
   signInWithMagicLink: (email: string) => Promise<{ error?: string }>;
+  signInWithGoogle: () => Promise<{ error?: string }>;
   signInDemo: (role: UserRole, displayName?: string) => void;
   signOut: () => Promise<void>;
 }
@@ -40,7 +41,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     let active = true;
 
-    const loadProfile = async (uid: string, email: string) => {
+    const loadProfile = async (uid: string, email: string, fallbackName?: string) => {
       const { data } = await supabase
         .from('profiles')
         .select('id, email, display_name, role, preferred_unit, preferred_locale')
@@ -49,11 +50,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       if (!active) return;
 
+      const resolvedName = fallbackName || email.split('@')[0];
+
       if (data) {
         setUser({
           id: data.id,
           email: data.email || email,
-          display_name: data.display_name || email.split('@')[0],
+          display_name: data.display_name || resolvedName,
           role: (data.role as UserRole) || 'member',
           preferred_unit: data.preferred_unit,
           preferred_locale: data.preferred_locale,
@@ -62,16 +65,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setUser({
           id: uid,
           email,
-          display_name: email.split('@')[0],
+          display_name: resolvedName,
           role: 'member',
         });
       }
     };
 
+    const extractName = (meta?: Record<string, unknown>) => {
+      if (!meta) return undefined;
+      const val = meta.display_name || meta.full_name || meta.name;
+      return typeof val === 'string' && val.trim() ? val.trim() : undefined;
+    };
+
     supabase.auth.getSession().then(({ data }) => {
       const sessionUser = data.session?.user;
       if (sessionUser && sessionUser.email) {
-        loadProfile(sessionUser.id, sessionUser.email).finally(() => {
+        loadProfile(sessionUser.id, sessionUser.email, extractName(sessionUser.user_metadata)).finally(() => {
           if (active) setLoading(false);
         });
       } else {
@@ -82,7 +91,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
       const sessionUser = session?.user;
       if (sessionUser && sessionUser.email) {
-        loadProfile(sessionUser.id, sessionUser.email);
+        loadProfile(sessionUser.id, sessionUser.email, extractName(sessionUser.user_metadata));
       } else {
         setUser(null);
       }
@@ -133,6 +142,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return error ? { error: error.message } : {};
   };
 
+  const signInWithGoogle = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) {
+      return { error: '尚未設定 Supabase 環境變數，請使用下方 Demo 模式體驗。' };
+    }
+    const { error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo: typeof window !== 'undefined' ? window.location.origin : undefined,
+        queryParams: {
+          prompt: 'select_account',
+        },
+      },
+    });
+    return error ? { error: error.message } : {};
+  };
+
   const signInDemo = (role: UserRole, displayName?: string) => {
     const demo: UserProfile = {
       id: role === 'admin' ? 'demo-admin-001' : 'demo-member-001',
@@ -170,6 +196,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         signInWithPassword,
         signUpWithPassword,
         signInWithMagicLink,
+        signInWithGoogle,
         signInDemo,
         signOut,
       }}

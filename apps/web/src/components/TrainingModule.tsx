@@ -7,6 +7,7 @@ import {
   kgToLb,
   lbToKg,
   roundToNearest,
+  type GeneratedProgramDay,
   type WeightUnit,
 } from '@hkbarbell/core';
 import { DICTIONARY, type Locale } from '@hkbarbell/i18n';
@@ -34,10 +35,12 @@ import {
   VolumeX,
   Cloud,
   CloudOff,
+  Sparkles,
 } from 'lucide-react';
 import { EXERCISES, PROGRAM_TEMPLATES } from '@/data/hkData';
 import { getSupabaseClient } from '@/lib/supabase';
 import { useAuth } from './AuthContext';
+import ProgramGeneratorModal from './ProgramGeneratorModal';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -143,9 +146,10 @@ interface Props {
   locale: Locale;
   unit: WeightUnit;
   onSyncSbdBest?: (best: SbdBestKg) => void;
+  onTriggerSoftGate?: (reason: { titleZh: string; titleEn: string; descZh: string; descEn: string }) => void;
 }
 
-export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
+export default function TrainingModule({ locale, unit, onSyncSbdBest, onTriggerSoftGate }: Props) {
   const { user } = useAuth();
   const t = DICTIONARY[locale];
   const isZh = locale === 'zh-HK';
@@ -159,6 +163,9 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
   const [calYear, setCalYear] = useState<number>(2026);
   const [calMonth, setCalMonth] = useState<number>(11);
   const [hydrated, setHydrated] = useState(false);
+
+  // Program generator modal state
+  const [showProgramGen, setShowProgramGen] = useState<boolean>(false);
 
   // Custom exercise modal state
   const [showExModal, setShowExModal] = useState<boolean>(false);
@@ -564,6 +571,134 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
       setTimerSeconds(180);
       setTimerRunning(true);
     }
+    if (!user) {
+      onTriggerSoftGate?.({
+        titleZh: '已記低第 1 組！3 秒開戶永久雲端同步',
+        titleEn: 'First Set Logged! Sync to Cloud in 3s',
+        descZh: '你目前喺本機離線試用（IG 瀏覽器關頁容易遺失紀錄）。3 秒免費開戶即可自動備份所有訓練日誌，換機／用 Safari 隨時睇返！',
+        descEn: 'Offline logs in IG browser can be lost on close. Create a free account in 3s to sync all sets to the cloud.',
+      });
+    }
+  };
+
+  const handleApplyProgramSchedule = (
+    days: GeneratedProgramDay[],
+    meta: { programNameZh: string; programNameEn: string; mode: 'merge' | 'replace' },
+  ) => {
+    if (days.length === 0) return;
+    const ts = nowTime();
+    const generatedByDate = new Map<string, { blockLabel: string; sets: LoggedSet[] }>();
+    const cloudBatchRows: Array<{ dateStr: string; sets: LoggedSet[] }> = [];
+
+    for (const day of days) {
+      const mappedSets: LoggedSet[] = day.sets.map((s) => ({
+        id: newUuid(),
+        exerciseId: s.exerciseId,
+        weightKg: s.weightKg,
+        reps: s.reps,
+        rpe: s.rpe,
+        e1rmKg: estimate1RM(s.weightKg, s.reps, s.rpe),
+        isWarmup: s.isWarmup,
+        gear: [...s.gear],
+        note: isZh ? s.noteZh : s.noteEn,
+        timestamp: ts,
+      }));
+      generatedByDate.set(day.date, {
+        blockLabel: isZh ? day.dayTitleZh : day.dayTitleEn,
+        sets: mappedSets,
+      });
+      cloudBatchRows.push({ dateStr: day.date, sets: mappedSets });
+    }
+
+    setSessions((prev) => {
+      const map = new Map<string, WorkoutSession>();
+      for (const s of prev) map.set(s.date, s);
+
+      for (const [dateStr, incoming] of generatedByDate.entries()) {
+        const existing = map.get(dateStr);
+        if (!existing || meta.mode === 'replace') {
+          map.set(dateStr, {
+            id: `sess-${dateStr}`,
+            date: dateStr,
+            blockLabel: incoming.blockLabel,
+            sets: incoming.sets,
+          });
+        } else {
+          map.set(dateStr, {
+            ...existing,
+            blockLabel: incoming.blockLabel,
+            sets: [...incoming.sets, ...existing.sets],
+          });
+        }
+      }
+
+      return Array.from(map.values()).sort((a, b) => b.date.localeCompare(a.date));
+    });
+
+    // Batch sync all generated dates to Supabase if logged in
+    const supabase = getSupabaseClient();
+    if (supabase && user && !user.id.startsWith('demo-')) {
+      setSyncStatus('syncing');
+      const datesToReplace = Array.from(generatedByDate.keys());
+      const rowsToUpsert = cloudBatchRows.flatMap(({ dateStr, sets }) =>
+        sets.map((s) => {
+          const exMeta = allExercises.find((e) => e.id === s.exerciseId);
+          return {
+            id: s.id,
+            user_id: user.id,
+            workout_date: dateStr,
+            exercise_id: s.exerciseId,
+            exercise_name: exMeta ? exMeta.nameZh : s.exerciseId,
+            lift_group: exMeta ? exMeta.category : 'accessory',
+            category: exMeta ? exMeta.tier : 'accessory',
+            is_warmup: s.isWarmup,
+            weight_kg: s.weightKg,
+            reps: s.reps,
+            rpe: s.rpe,
+            gear: s.gear,
+            notes: s.note,
+          };
+        }),
+      );
+      const runSync = async () => {
+        if (meta.mode === 'replace' && datesToReplace.length > 0) {
+          await supabase
+            .from('workout_sets')
+            .delete()
+            .eq('user_id', user.id)
+            .in('workout_date', datesToReplace);
+        }
+        if (rowsToUpsert.length > 0) {
+          await supabase.from('workout_sets').upsert(rowsToUpsert);
+        }
+      };
+      runSync()
+        .then(() => setSyncStatus('synced'))
+        .catch(() => setSyncStatus('local'));
+    }
+
+    // Jump calendar view to the first generated day's month
+    const firstDateParts = days[0].date.split('-').map(Number);
+    if (firstDateParts.length === 3) {
+      setCalYear(firstDateParts[0]);
+      setCalMonth(firstDateParts[1] - 1);
+    }
+
+    setShowProgramGen(false);
+    showToast(
+      isZh
+        ? `✓ 已生成「${meta.programNameZh}」並填滿未來 ${days.length} 個訓練日！`
+        : `✓ Generated "${meta.programNameEn}" across ${days.length} training days!`,
+    );
+
+    if (!user) {
+      onTriggerSoftGate?.({
+        titleZh: `已幫你排好 ${days.length} 日健力課表！3 秒開戶永久雲端保存`,
+        titleEn: `${days.length}-Day Program Filled! Save to Cloud in 3s`,
+        descZh: '未登入狀態下課表只存喺本機（IG 瀏覽器關頁易遺失）。3 秒免費開戶即永久同步全部課表到雲端，每次入 Gym 直接跟住舉！',
+        descEn: 'Offline programs in IG browser can be lost. Create a free account in 3s to sync your full training block to the cloud.',
+      });
+    }
   };
 
   const handleDuplicateSet = (setToCopy: LoggedSet) => {
@@ -847,6 +982,15 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              id="btn-open-program-gen"
+              onClick={() => setShowProgramGen(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/45 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 transition hover:bg-amber-500/25"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+              {isZh ? '一鍵生成健力課表' : 'Auto-Generate Program'}
+            </button>
+            <button
+              type="button"
               onClick={handleExportCsv}
               className="btn-secondary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold"
             >
@@ -876,15 +1020,23 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
           <div className="rounded-xl border border-red-500/30 bg-gradient-to-r from-red-600/15 via-[#171b22] to-[#171b22] p-4 space-y-3">
             <div>
               <div className="text-sm font-bold text-white">
-                {isZh ? '30 秒開始記錄你嘅第一次 SBD 訓練' : 'Log Your First SBD Session in 30s'}
+                {isZh ? '30 秒開始記錄，或一鍵生成 3–6 週經典健力課表' : 'Start Logging or Auto-Fill a 3–6 Week Program'}
               </div>
               <p className="mt-0.5 text-xs text-[#9aa3b2]">
                 {isZh
-                  ? '完成訓練後月曆會自動亮起綠色格＋SBD 徽章，並自動推算 e1RM 與啟動休息倒數。'
-                  : 'Logged days turn green with SBD badges, auto e1RM tracking, and rest timer alerts.'}
+                  ? '輸入 1RM 自動生成 Candito 6W、5/3/1、Smolov Jr 或賽前 Peaking 填滿日曆；亦可即時記錄今日 SBD。'
+                  : 'Generate Candito 6W, 5/3/1, Smolov Jr or Meet Peaking directly onto your calendar, or log today right away.'}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => setShowProgramGen(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/50 bg-amber-500/20 px-3.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/30"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                {isZh ? '✨ 一鍵生成健力課表（自動填日曆）' : '✨ Auto-Generate Classic Program'}
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -1075,6 +1227,18 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest }: Props) {
           </div>
           <SbdTrendChart points={trendPoints} />
         </div>
+
+        {/* Classic Powerlifting Multi-Week Program Generator Modal */}
+        {showProgramGen && (
+          <ProgramGeneratorModal
+            locale={locale}
+            unit={unit}
+            defaultStartDate={todayStr}
+            defaultSbdKg={allTimeSbdBest}
+            onClose={() => setShowProgramGen(false)}
+            onApplySchedule={handleApplyProgramSchedule}
+          />
+        )}
       </div>
     );
   }

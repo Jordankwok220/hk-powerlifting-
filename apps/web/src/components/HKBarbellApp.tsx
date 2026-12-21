@@ -4,15 +4,23 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { type WeightUnit } from '@hkbarbell/core';
 import { DICTIONARY, type Locale } from '@hkbarbell/i18n';
-import { Dumbbell, Calculator, MapPin, Trophy, WifiOff, Globe, Shield, X, LogIn, LogOut, ShieldCheck } from 'lucide-react';
+import { Dumbbell, Calculator, MapPin, Trophy, WifiOff, Globe, Shield, X, LogIn, LogOut, ShieldCheck, AlertTriangle, Cloud } from 'lucide-react';
+import { detectInAppBrowser, type InAppBrowserInfo } from '@/lib/browserEnv';
 import TrainingModule, { type SbdBestKg } from './TrainingModule';
 import CalculatorsModule from './CalculatorsModule';
 import GymsModule from './GymsModule';
 import MeetsRecordsModule from './MeetsRecordsModule';
 import { useAuth } from './AuthContext';
-import AuthModal from './AuthModal';
+import AuthModal, { type AuthTab } from './AuthModal';
 
 type NavTab = 'gyms' | 'tools' | 'train' | 'meets';
+
+interface SoftGateReason {
+  titleZh: string;
+  titleEn: string;
+  descZh: string;
+  descEn: string;
+}
 
 export default function HKBarbellApp() {
   const { user, signOut } = useAuth();
@@ -22,18 +30,42 @@ export default function HKBarbellApp() {
   const [syncedSbd, setSyncedSbd] = useState<SbdBestKg>({ squat: 200, bench: 130, deadlift: 245 });
   const [showLegalModal, setShowLegalModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
+  const [authInitialTab, setAuthInitialTab] = useState<AuthTab>('signup');
+  const [authTriggerReason, setAuthTriggerReason] = useState<string | undefined>(undefined);
   const [showQuickHub, setShowQuickHub] = useState(true);
+  const [inAppInfo, setInAppInfo] = useState<InAppBrowserInfo>({ isInApp: false, appName: null });
+  const [dismissedInAppBar, setDismissedInAppBar] = useState(false);
+  const [softGateBanner, setSoftGateBanner] = useState<SoftGateReason | null>(null);
 
   const t = DICTIONARY[locale];
   const isZh = locale === 'zh-HK';
 
   useEffect(() => {
+    setInAppInfo(detectInAppBrowser());
     if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
       navigator.serviceWorker.register('/sw.js').catch(() => {
         // ignore SW registration errors in dev
       });
     }
   }, []);
+
+  // Automatically clear Soft Gate banner once user logs in
+  useEffect(() => {
+    if (user) {
+      setSoftGateBanner(null);
+    }
+  }, [user]);
+
+  const openAuthModal = (tab: AuthTab = 'signup', reason?: string) => {
+    setAuthInitialTab(tab);
+    setAuthTriggerReason(reason);
+    setShowAuthModal(true);
+  };
+
+  const handleTriggerSoftGate = (reason: SoftGateReason) => {
+    if (user) return;
+    setSoftGateBanner(reason);
+  };
 
   const navItems: Array<{
     id: NavTab;
@@ -47,8 +79,8 @@ export default function HKBarbellApp() {
     {
       id: 'gyms',
       label: t.nav.gyms,
-      shortSubZh: '256 間分店 · 健力評分',
-      shortSubEn: '256 Gyms · PL Ratings',
+      shortSubZh: '256 間 · GPS/港鐵地圖',
+      shortSubEn: '256 Gyms · GPS & MTR Map',
       badgeZh: '核心',
       badgeEn: 'Core',
       icon: MapPin,
@@ -63,8 +95,8 @@ export default function HKBarbellApp() {
     {
       id: 'train',
       label: t.nav.train,
-      shortSubZh: 'SBD 月曆 · 休息計時',
-      shortSubEn: 'SBD Log · Rest Timer',
+      shortSubZh: 'SBD 月曆 · 一鍵生成課表',
+      shortSubEn: 'SBD Log · Auto Programs',
       icon: Dumbbell,
     },
     {
@@ -150,16 +182,55 @@ export default function HKBarbellApp() {
               <button
                 type="button"
                 id="btn-open-auth"
-                onClick={() => setShowAuthModal(true)}
-                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold"
+                onClick={() => openAuthModal('signup')}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold"
               >
                 <LogIn className="h-3.5 w-3.5" />
-                {isZh ? '登入' : 'Sign In'}
+                <span className="sm:hidden">{isZh ? '註冊/登入' : 'Sign Up'}</span>
+                <span className="hidden sm:inline">{isZh ? '免費註冊 / 登入' : 'Free Sign Up'}</span>
               </button>
             )}
           </div>
         </div>
       </header>
+
+      {/* IG / FB / Threads In-App Browser Warning Bar (Only for unsigned guests inside embedded WebViews) */}
+      {!user && inAppInfo.isInApp && !dismissedInAppBar && (
+        <div className="border-b border-amber-500/30 bg-amber-500/12 px-4 py-2 text-xs text-amber-200">
+          <div className="mx-auto flex max-w-6xl items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+              <span className="leading-snug">
+                {isZh
+                  ? `你目前喺 ${inAppInfo.appName} 內置瀏覽器離線試用，關頁易失紀錄！按右上角 ••• 用 Safari 開啟，或`
+                  : `Using ${inAppInfo.appName} in-app browser — offline logs may clear on close. Tap ••• → Safari or`}
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  openAuthModal(
+                    'signup',
+                    isZh
+                      ? `⚠️ 你目前喺 ${inAppInfo.appName} 內置瀏覽器試用，3 秒免費開戶即自動雲端同步訓練日誌、課表與常用場地！`
+                      : `Create a free account in 3s to safely sync your logs, programs & favorite gyms out of ${inAppInfo.appName} browser.`,
+                  )
+                }
+                className="shrink-0 rounded-md bg-amber-400 px-2.5 py-1 text-[11px] font-extrabold text-black hover:bg-amber-300"
+              >
+                {isZh ? '3 秒免費開戶同步' : '3s Free Sync'}
+              </button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setDismissedInAppBar(true)}
+              aria-label="Dismiss"
+              className="rounded p-1 text-amber-300/80 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main Content Layout */}
       <div className="mx-auto flex max-w-6xl gap-6 px-4 pb-32 pt-4 md:pb-12 md:pt-6">
@@ -290,14 +361,69 @@ export default function HKBarbellApp() {
             </section>
           )}
 
+          {/* Action-Triggered High-Value Soft Gate Banner (Fires after guest logs set / generates program / saves favorite) */}
+          {!user && softGateBanner && (
+            <div
+              id="soft-gate-banner"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/45 bg-gradient-to-r from-amber-500/18 via-[#171b22] to-[#171b22] px-4 py-3 shadow-lg"
+            >
+              <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                <Cloud className="mt-0.5 h-5 w-5 shrink-0 text-amber-400" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-white sm:text-sm">
+                    {isZh ? softGateBanner.titleZh : softGateBanner.titleEn}
+                  </div>
+                  <p className="mt-0.5 text-[11px] leading-relaxed text-amber-100/85">
+                    {isZh ? softGateBanner.descZh : softGateBanner.descEn}
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() =>
+                    openAuthModal('signup', isZh ? softGateBanner.descZh : softGateBanner.descEn)
+                  }
+                  className="btn-primary rounded-lg px-3.5 py-2 text-xs font-bold"
+                >
+                  {isZh ? '3 秒免費開戶同步' : '3s Free Sync'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSoftGateBanner(null)}
+                  aria-label="Dismiss reminder"
+                  className="rounded-lg p-1.5 text-[#9aa3b2] hover:bg-white/5 hover:text-white"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'train' && (
-            <TrainingModule locale={locale} unit={unit} onSyncSbdBest={setSyncedSbd} />
+            <TrainingModule
+              locale={locale}
+              unit={unit}
+              onSyncSbdBest={setSyncedSbd}
+              onTriggerSoftGate={handleTriggerSoftGate}
+            />
           )}
           {activeTab === 'tools' && (
             <CalculatorsModule locale={locale} unit={unit} syncedSbd={syncedSbd} />
           )}
           {activeTab === 'gyms' && (
-            <GymsModule locale={locale} onOpenAuth={() => setShowAuthModal(true)} />
+            <GymsModule
+              locale={locale}
+              onOpenAuth={() =>
+                openAuthModal(
+                  'signup',
+                  isZh
+                    ? '3 秒免費開戶即可為全港 256 間場地評分健力友好度與發表短評！'
+                    : 'Create a free account in 3s to rate & review all 256 Hong Kong gyms!',
+                )
+              }
+              onTriggerSoftGate={handleTriggerSoftGate}
+            />
           )}
           {activeTab === 'meets' && (
             <MeetsRecordsModule locale={locale} unit={unit} syncedSbd={syncedSbd} />
@@ -415,7 +541,17 @@ export default function HKBarbellApp() {
         </div>
       )}
       {/* Member Auth Modal */}
-      {showAuthModal && <AuthModal locale={locale} onClose={() => setShowAuthModal(false)} />}
+      {showAuthModal && (
+        <AuthModal
+          locale={locale}
+          initialTab={authInitialTab}
+          triggerReason={authTriggerReason}
+          onClose={() => {
+            setShowAuthModal(false);
+            setAuthTriggerReason(undefined);
+          }}
+        />
+      )}
     </div>
   );
 }

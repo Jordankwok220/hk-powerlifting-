@@ -236,13 +236,16 @@ export default function AdminDashboard() {
         const existing = raw ? (JSON.parse(raw) as HkGym[]) : [];
         const existsIdx = existing.findIndex((g) => g.id === gymId);
         if (existsIdx >= 0) {
-          existing[existsIdx] = {
+          const updated: HkGym = {
             ...existing[existsIdx],
+            id: nextStatus === 'approved' && current.claimTargetId ? current.claimTargetId : existing[existsIdx].id,
+            claimTargetId: nextStatus === 'approved' ? null : existing[existsIdx].claimTargetId,
             status: nextStatus,
             verified: nextStatus === 'approved',
             adminReviewNote: note,
           };
-          localStorage.setItem(PENDING_GYMS_STORAGE_KEY, JSON.stringify(existing));
+          const deduped = existing.filter((g, idx) => idx !== existsIdx && g.id !== updated.id);
+          localStorage.setItem(PENDING_GYMS_STORAGE_KEY, JSON.stringify([updated, ...deduped]));
         }
       } catch {
         // ignore

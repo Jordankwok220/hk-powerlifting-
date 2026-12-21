@@ -11,6 +11,8 @@ import {
   generateWarmupSets,
   planMeetAttempts,
   getIpfWeightClass,
+  POWERLIFTING_PROGRAMS,
+  generateProgramSchedule,
 } from '../src/index.ts';
 
 describe('IPF GL Points & DOTS', () => {
@@ -105,3 +107,73 @@ describe('RPE, e1RM, Warm-ups & Attempt Planner', () => {
     assert.ok(plan.projectedGlPoints > 80);
   });
 });
+
+describe('Classic Powerlifting Program Schedule Generator', () => {
+  it('exposes 4 distinct classic powerlifting programs', () => {
+    assert.equal(POWERLIFTING_PROGRAMS.length, 4);
+  });
+
+  it('generates Candito 6-week schedule with 24 sessions and progressive intensity', () => {
+    const days = generateProgramSchedule({
+      programId: 'candito-6w',
+      squat1RmKg: 200,
+      bench1RmKg: 120,
+      deadlift1RmKg: 240,
+      startDate: '2026-12-21',
+      roundingKg: 2.5,
+    });
+    assert.equal(days.length, 24);
+    assert.equal(days[0].date, '2026-12-21');
+    const w1Sq = days[0].sets.find((s) => s.exerciseId === 'comp-squat')!.weightKg;
+    const w5Sq = days.find((d) => d.week === 5 && d.dayIndex === 1)!.sets.find((s) => s.exerciseId === 'comp-squat')!.weightKg;
+    assert.equal(w1Sq, 160);
+    assert.equal(w5Sq, 195);
+  });
+
+  it('generates Wendler 5/3/1 4-week cycle using 90% TM', () => {
+    const days = generateProgramSchedule({
+      programId: 'wendler-531',
+      squat1RmKg: 200,
+      bench1RmKg: 120,
+      deadlift1RmKg: 240,
+      startDate: '2026-12-21',
+      roundingKg: 2.5,
+    });
+    assert.equal(days.length, 16);
+    // TM squat = 180kg, W1 top set 85% = 153 -> 152.5kg
+    const w1Sets = days[0].sets.filter((s) => s.exerciseId === 'comp-squat');
+    assert.equal(w1Sets[2].weightKg, 152.5);
+  });
+
+  it('generates Smolov Jr 3-week bench schedule with weekly +2.5kg progression', () => {
+    const days = generateProgramSchedule({
+      programId: 'smolov-jr-bench',
+      squat1RmKg: 180,
+      bench1RmKg: 100,
+      deadlift1RmKg: 220,
+      startDate: '2026-12-21',
+      roundingKg: 2.5,
+    });
+    assert.equal(days.length, 12);
+    const w1d1 = days[0].sets[0].weightKg; // 70kg
+    const w3d1 = days[8].sets[0].weightKg; // 75kg
+    assert.equal(w1d1, 70);
+    assert.equal(w3d1, 75);
+  });
+
+  it('generates HKPA 4-week peaking schedule ending in meet day openers', () => {
+    const days = generateProgramSchedule({
+      programId: 'hkpa-peaking-4w',
+      squat1RmKg: 200,
+      bench1RmKg: 125,
+      deadlift1RmKg: 250,
+      startDate: '2026-12-21',
+      roundingKg: 2.5,
+    });
+    assert.equal(days.length, 12);
+    const meetDay = days[days.length - 1];
+    assert.equal(meetDay.sets.length, 3);
+    assert.equal(meetDay.sets[0].weightKg, 185);
+  });
+});
+

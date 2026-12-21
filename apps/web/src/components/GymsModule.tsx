@@ -17,8 +17,22 @@ import {
   MessageSquare,
   ArrowUpDown,
   Cloud,
+  Map as MapIcon,
+  List,
+  Crosshair,
+  Navigation,
+  TrainFront,
 } from 'lucide-react';
 import { CHAIN_LABELS, HK_GYMS, type HkGym, type HkGymChain, type HkRegion } from '@/data/hkData';
+import {
+  HK_MTR_STATIONS,
+  MTR_LINES,
+  findNearestMtr,
+  formatDistanceWalk,
+  getGymCoords,
+  haversineKm,
+  type MtrLineId,
+} from '@/data/hkMtrGeo';
 import {
   getSupabaseClient,
   isSupabaseConfigured,
@@ -27,13 +41,15 @@ import {
 } from '@/lib/supabase';
 import { useAuth } from './AuthContext';
 import GymDetailModal from './GymDetailModal';
+import HkGymMap, { type GymMapPoint, type MapAnchor } from './HkGymMap';
 
 interface Props {
   locale: Locale;
   onOpenAuth?: () => void;
+  onTriggerSoftGate?: (reason: { titleZh: string; titleEn: string; descZh: string; descEn: string }) => void;
 }
 
-type SortMode = 'rating' | 'reviews' | 'verified' | 'name';
+type SortMode = 'rating' | 'reviews' | 'verified' | 'name' | 'nearest';
 
 const RATINGS_STORAGE_KEY = 'hkbarbell_gym_user_ratings_v1';
 const PENDING_GYMS_STORAGE_KEY = 'hkbarbell_custom_gyms_v1';
@@ -74,7 +90,7 @@ function dbRowToHkGym(row: DbGymRow): HkGym {
   };
 }
 
-export default function GymsModule({ locale, onOpenAuth }: Props) {
+export default function GymsModule({ locale, onOpenAuth, onTriggerSoftGate }: Props) {
   const { user } = useAuth();
   const t = DICTIONARY[locale];
   const isZh = locale === 'zh-HK';
@@ -97,6 +113,16 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
   const [calibratedOnly, setCalibratedOnly] = useState(false);
   const [open24hOnly, setOpen24hOnly] = useState(false);
   const [cloudSynced, setCloudSynced] = useState(false);
+
+  // GPS + MTR + Interactive Map state
+  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const [gpsLoading, setGpsLoading] = useState(false);
+  const [gpsError, setGpsError] = useState('');
+  const [showMtrPicker, setShowMtrPicker] = useState(false);
+  const [selectedMtrLine, setSelectedMtrLine] = useState<MtrLineId>('twl');
+  const [selectedMtrStationId, setSelectedMtrStationId] = useState<string | null>(null);
+  const [radiusKm, setRadiusKm] = useState<number>(0); // 0 = all sorted by distance, 1.5 = walking radius
 
   // Active gym detail modal
   const [activeGymId, setActiveGymId] = useState<string | null>(null);
@@ -266,6 +292,14 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
             ? '已加入常用場地收藏'
             : 'Saved to favorite gyms',
       );
+      if (!exists && !user) {
+        onTriggerSoftGate?.({
+          titleZh: '已收藏常去場地！3 秒開戶永久雲端同步',
+          titleEn: 'Gym Saved! Sync Favorites Across Devices',
+          descZh: '未登入嘅收藏只暫存於目前瀏覽器（IG 瀏覽器關頁易遺失）。3 秒免費開戶即永久同步常用場地＋即時幫場地評分！',
+          descEn: 'Offline favorites can be lost when closing IG browser. Create a free account in 3s to sync favorites & rate gyms.',
+        });
+      }
       return next;
     });
   };
@@ -394,6 +428,120 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
       .slice(0, 12);
   }, [gyms, region]);
 
+  const selectedMtrStation = useMemo(
+    () => (selectedMtrStationId ? HK_MTR_STATIONS.find((s) => s.id === selectedMtrStationId) || null : null),
+    [selectedMtrStationId],
+  );
+
+  const mtrStationsForLine = useMemo(
+    () => HK_MTR_STATIONS.filter((s) => s.lines.includes(selectedMtrLine)),
+    [selectedMtrLine],
+  );
+
+  const activeAnchor = useMemo<MapAnchor | null>(() => {
+    if (selectedMtrStation) {
+      return {
+        lat: selectedMtrStation.lat,
+        lng: selectedMtrStation.lng,
+        labelZh: `${selectedMtrStation.nameZh}站`,
+        labelEn: `${selectedMtrStation.nameEn} MTR`,
+        kind: 'mtr',
+      };
+    }
+    if (userCoords) {
+      const near = findNearestMtr(userCoords.lat, userCoords.lng);
+      return {
+        lat: userCoords.lat,
+        lng: userCoords.lng,
+        labelZh: near.distanceKm <= 4 ? `你的位置（近${near.station.nameZh}）` : '你的 GPS 位置',
+        labelEn: near.distanceKm <= 4 ? `You (near ${near.station.nameEn})` : 'Your GPS Location',
+        kind: 'gps',
+      };
+    }
+    return null;
+  }, [selectedMtrStation, userCoords]);
+
+  const requestGpsLocation = useCallback(() => {
+    setGpsError('');
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGpsError(isZh ? '此瀏覽器不支援 GPS 定位，請改用港鐵站搵場。' : 'GPS not supported. Use MTR station picker instead.');
+      setShowMtrPicker(true);
+      return;
+    }
+    setGpsLoading(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setUserCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude });
+        setSelectedMtrStationId(null);
+        setRegion('all');
+        setDistrictFilter('all');
+        setSortBy('nearest');
+        setRadiusKm(0);
+        setGpsLoading(false);
+        flashToast(isZh ? '📍 已定位！已按距離由近至遠排列全港場地' : '📍 Located! Gyms sorted by nearest distance');
+      },
+      () => {
+        setGpsLoading(false);
+        setGpsError(
+          isZh
+            ? '未能取得定位權限（請於瀏覽器允許位置權限，或直接揀選以下港鐵站搵場）。'
+            : 'Location permission denied. Pick an MTR station below instead.',
+        );
+        setShowMtrPicker(true);
+      },
+      { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 },
+    );
+  }, [isZh]);
+
+  const selectMtrStation = (stationId: string) => {
+    if (selectedMtrStationId === stationId) {
+      setSelectedMtrStationId(null);
+      setRadiusKm(0);
+      if (sortBy === 'nearest' && !userCoords) setSortBy('rating');
+      return;
+    }
+    setSelectedMtrStationId(stationId);
+    setRegion('all');
+    setDistrictFilter('all');
+    setSortBy('nearest');
+    setRadiusKm(1.5);
+    setGpsError('');
+  };
+
+  const clearLocationAnchor = () => {
+    setUserCoords(null);
+    setSelectedMtrStationId(null);
+    setRadiusKm(0);
+    setGpsError('');
+    if (sortBy === 'nearest') setSortBy('rating');
+  };
+
+  // Precompute WGS-84 coords & nearest MTR for all gyms
+  const gymGeoMap = useMemo(() => {
+    const map = new Map<string, { lat: number; lng: number; nearestMtrZh: string; nearestMtrEn: string }>();
+    for (const g of gyms) {
+      const c = getGymCoords(g);
+      const nearest = findNearestMtr(c.lat, c.lng);
+      map.set(g.id, {
+        lat: c.lat,
+        lng: c.lng,
+        nearestMtrZh: nearest.station.nameZh,
+        nearestMtrEn: nearest.station.nameEn,
+      });
+    }
+    return map;
+  }, [gyms]);
+
+  const getDistanceKm = useCallback(
+    (gymId: string): number | null => {
+      if (!activeAnchor) return null;
+      const geo = gymGeoMap.get(gymId);
+      if (!geo) return null;
+      return haversineKm(activeAnchor.lat, activeAnchor.lng, geo.lat, geo.lng);
+    },
+    [activeAnchor, gymGeoMap],
+  );
+
   const filteredApproved = useMemo(() => {
     const q = search.trim().toLowerCase();
     return gyms
@@ -408,16 +556,27 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
         if (comboRackOnly && (!g.verified || !g.hasComboRack)) return false;
         if (calibratedOnly && (!g.verified || !g.hasCalibratedPlates)) return false;
         if (open24hOnly && (!g.verified || !g.is24Hours)) return false;
+        if (activeAnchor && radiusKm > 0) {
+          const d = getDistanceKm(g.id);
+          if (d != null && d > radiusKm) return false;
+        }
         if (q) {
           const chainName = CHAIN_LABELS[g.chain].zh + ' ' + CHAIN_LABELS[g.chain].en;
           const verifiedEquip = g.verified ? g.equipmentHighlights.join(' ') : '';
+          const geo = gymGeoMap.get(g.id);
+          const mtrHint = geo ? `${geo.nearestMtrZh} ${geo.nearestMtrEn}` : '';
           const hay =
-            `${g.nameZh} ${g.nameEn} ${chainName} ${g.districtZh} ${g.districtEn} ${g.mtrZh} ${g.mtrEn} ${verifiedEquip}`.toLowerCase();
+            `${g.nameZh} ${g.nameEn} ${chainName} ${g.districtZh} ${g.districtEn} ${g.mtrZh} ${g.mtrEn} ${mtrHint} ${verifiedEquip}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
       })
       .sort((a, b) => {
+        if (sortBy === 'nearest' && activeAnchor) {
+          const da = getDistanceKm(a.id) ?? 999;
+          const db = getDistanceKm(b.id) ?? 999;
+          if (Math.abs(da - db) > 0.01) return da - db;
+        }
         const ra = getDisplayRating(a);
         const rb = getDisplayRating(b);
         if (sortBy === 'reviews') {
@@ -439,6 +598,10 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
   }, [
     gyms,
     getDisplayRating,
+    getDistanceKm,
+    gymGeoMap,
+    activeAnchor,
+    radiusKm,
     favorites,
     favoritesOnly,
     verifiedOnly,
@@ -452,6 +615,21 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
     calibratedOnly,
     open24hOnly,
   ]);
+
+  const mapPoints = useMemo<GymMapPoint[]>(() => {
+    return filteredApproved.map((gym) => {
+      const geo = gymGeoMap.get(gym.id) ?? getGymCoords(gym);
+      const r = getDisplayRating(gym);
+      return {
+        gym,
+        lat: geo.lat,
+        lng: geo.lng,
+        ratingAvg: r.avg,
+        ratingCount: r.count,
+        distanceKm: getDistanceKm(gym.id),
+      };
+    });
+  }, [filteredApproved, gymGeoMap, getDisplayRating, getDistanceKm]);
 
   const visibleGyms = useMemo(
     () => filteredApproved.slice(0, visibleCount),
@@ -687,6 +865,186 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
 
       {/* Filters Panel */}
       <div className="surface-card space-y-3.5 rounded-xl p-4">
+        {/* GPS Nearest + MTR Line Finder + List/Map View Toggle */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 pb-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              id="btn-gps-nearest"
+              onClick={requestGpsLocation}
+              disabled={gpsLoading}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition ${
+                userCoords && !selectedMtrStationId
+                  ? 'border-sky-400/70 bg-sky-500/20 text-sky-200'
+                  : 'border-sky-500/40 bg-sky-500/12 text-sky-300 hover:bg-sky-500/20'
+              }`}
+            >
+              <Crosshair className={`h-3.5 w-3.5 ${gpsLoading ? 'animate-spin' : ''}`} />
+              {gpsLoading
+                ? isZh
+                  ? '定位中...'
+                  : 'Locating...'
+                : isZh
+                  ? '搵附近最近 (GPS)'
+                  : 'Nearest (GPS)'}
+            </button>
+
+            <button
+              type="button"
+              id="btn-mtr-picker"
+              onClick={() => setShowMtrPicker((v) => !v)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition ${
+                showMtrPicker || selectedMtrStationId
+                  ? 'border-red-500/60 bg-red-600/20 text-white'
+                  : 'border-white/12 bg-[#0f1217] text-[#c7cfdc] hover:border-white/25 hover:text-white'
+              }`}
+            >
+              <TrainFront className="h-3.5 w-3.5 text-red-400" />
+              {selectedMtrStation
+                ? isZh
+                  ? `港鐵：${selectedMtrStation.nameZh}站`
+                  : `MTR: ${selectedMtrStation.nameEn}`
+                : isZh
+                  ? '按港鐵站搵場'
+                  : 'By MTR Station'}
+            </button>
+          </div>
+
+          {/* List / Map Segmented Switch */}
+          <div className="inline-flex rounded-lg border border-white/12 bg-[#0d0f12] p-0.5 text-xs font-bold">
+            <button
+              type="button"
+              id="btn-view-list"
+              onClick={() => setViewMode('list')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                viewMode === 'list' ? 'bg-white text-black' : 'text-[#9aa3b2] hover:text-white'
+              }`}
+            >
+              <List className="h-3.5 w-3.5" />
+              {isZh ? '列表' : 'List'}
+            </button>
+            <button
+              type="button"
+              id="btn-view-map"
+              onClick={() => setViewMode('map')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 transition ${
+                viewMode === 'map' ? 'bg-red-600 text-white' : 'text-[#9aa3b2] hover:text-white'
+              }`}
+            >
+              <MapIcon className="h-3.5 w-3.5" />
+              {isZh ? '香港地圖' : 'HK Map'}
+            </button>
+          </div>
+        </div>
+
+        {/* GPS Error Notice */}
+        {gpsError && (
+          <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+            {gpsError}
+          </div>
+        )}
+
+        {/* Active GPS / MTR Anchor Status + Walking Radius Filter */}
+        {activeAnchor && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-500/35 bg-sky-500/10 px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 text-sky-200">
+              <Navigation className="h-3.5 w-3.5 shrink-0 text-sky-400" />
+              <span className="font-bold">
+                {isZh
+                  ? `正以「${activeAnchor.labelZh}」由近至遠搵場`
+                  : `Sorted by distance from ${activeAnchor.labelEn}`}
+              </span>
+              <div className="flex flex-wrap items-center gap-1">
+                {[
+                  { km: 1, zh: '1km 內', en: '<1km' },
+                  { km: 1.5, zh: '1.5km 步行圈', en: '<1.5km' },
+                  { km: 3, zh: '3km 內', en: '<3km' },
+                  { km: 0, zh: '全港排序', en: 'All HK' },
+                ].map((opt) => (
+                  <button
+                    key={opt.km}
+                    type="button"
+                    onClick={() => setRadiusKm(opt.km)}
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition ${
+                      radiusKm === opt.km
+                        ? 'bg-sky-400 text-black'
+                        : 'bg-[#0d1118]/80 text-sky-200 hover:bg-sky-500/25'
+                    }`}
+                  >
+                    {isZh ? opt.zh : opt.en}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={clearLocationAnchor}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold text-sky-200 hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-3 w-3" />
+              {isZh ? '清除定位' : 'Clear'}
+            </button>
+          </div>
+        )}
+
+        {/* Expandable HK MTR Line & Station Picker */}
+        {showMtrPicker && (
+          <div className="space-y-2.5 rounded-xl border border-white/10 bg-[#0d1016] p-3">
+            <div className="flex items-center justify-between text-[11px] font-bold text-[#c7cfdc]">
+              <span>{isZh ? '選擇港鐵沿線 → 點擊車站即時搵附近場地' : 'Pick MTR Line → Tap Station for Nearby Gyms'}</span>
+              <button
+                type="button"
+                onClick={() => setShowMtrPicker(false)}
+                className="text-[#9aa3b2] hover:text-white"
+                aria-label="Close MTR picker"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            {/* MTR Lines */}
+            <div className="flex flex-wrap gap-1.5">
+              {MTR_LINES.map((line) => (
+                <button
+                  key={line.id}
+                  type="button"
+                  onClick={() => setSelectedMtrLine(line.id)}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-bold transition ${
+                    selectedMtrLine === line.id
+                      ? 'border-white/40 bg-white/15 text-white'
+                      : 'border-white/10 bg-[#141821] text-[#9aa3b2] hover:text-white'
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full"
+                    style={{ backgroundColor: line.color }}
+                  />
+                  {isZh ? line.nameZh : line.nameEn}
+                </button>
+              ))}
+            </div>
+            {/* Stations on Selected Line */}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {mtrStationsForLine.map((st) => {
+                const isSel = selectedMtrStationId === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    onClick={() => selectMtrStation(st.id)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                      isSel
+                        ? 'border-sky-400 bg-sky-500/25 text-white'
+                        : 'border-white/8 bg-[#151922] text-[#c7cfdc] hover:border-white/25 hover:text-white'
+                    }`}
+                  >
+                    {isZh ? st.nameZh : st.nameEn}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         {/* Chain Quick Tags */}
         <div>
           <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#9aa3b2]">
@@ -732,8 +1090,8 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
               onChange={(e) => setSearch(e.target.value)}
               placeholder={
                 isZh
-                  ? '搜尋分店、地區或街道（例：EFX24、Snap、觀塘、尖沙咀）'
-                  : 'Search branch, district or address (e.g. EFX24, Snap, Kwun Tong)'
+                  ? '搜尋分店、港鐵站或街道（例：EFX24、Snap、觀塘、旺角）'
+                  : 'Search branch, MTR station or address (e.g. EFX24, Snap, Mong Kok)'
               }
               className="input-iron w-full rounded-lg py-2.5 pl-9 pr-3 text-sm"
             />
@@ -746,6 +1104,11 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
               aria-label="Sort gyms"
               className="input-iron rounded-lg px-3 py-2.5 text-xs font-semibold"
             >
+              {activeAnchor && (
+                <option value="nearest" className="bg-[#15181e]">
+                  {isZh ? '排序：最近距離優先' : 'Sort: Nearest First'}
+                </option>
+              )}
               <option value="rating" className="bg-[#15181e]">
                 {isZh ? '排序：評分最高' : 'Sort: Highest Rated'}
               </option>
@@ -870,9 +1233,13 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
       {/* Results Count */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#9aa3b2]">
         <span>
-          {isZh
-            ? `顯示 ${visibleGyms.length} / ${filteredApproved.length} 間香港場地`
-            : `Showing ${visibleGyms.length} of ${filteredApproved.length} HK gyms`}
+          {viewMode === 'map'
+            ? isZh
+              ? `地圖顯示 ${filteredApproved.length} 間符合條件香港場地`
+              : `Map showing ${filteredApproved.length} matching HK gyms`
+            : isZh
+              ? `顯示 ${visibleGyms.length} / ${filteredApproved.length} 間香港場地`
+              : `Showing ${visibleGyms.length} of ${filteredApproved.length} HK gyms`}
         </span>
         <span className="text-[11px] text-[#6b7485]">
           {isZh
@@ -881,8 +1248,17 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
         </span>
       </div>
 
-      {/* Approved Gym Cards */}
-      {filteredApproved.length === 0 ? (
+      {/* Interactive Hong Kong Map View */}
+      {viewMode === 'map' ? (
+        <HkGymMap
+          locale={locale}
+          points={mapPoints}
+          anchor={activeAnchor}
+          onSelectGym={(gymId) => setActiveGymId(gymId)}
+          onRequestGps={requestGpsLocation}
+          gpsLoading={gpsLoading}
+        />
+      ) : filteredApproved.length === 0 ? (
         <div className="surface-card rounded-xl py-12 text-center text-sm text-[#6b7485]">{t.gyms.noResults}</div>
       ) : (
         <>
@@ -892,6 +1268,8 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
               const myStar = userRatings[gym.id] ?? 0;
               const isFav = favorites.includes(gym.id);
               const sum = ratingSummaries[gym.id];
+              const distKm = getDistanceKm(gym.id);
+              const geo = gymGeoMap.get(gym.id);
               return (
                 <div key={gym.id} className="surface-card flex flex-col justify-between rounded-xl p-5">
                   <div>
@@ -915,6 +1293,17 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
                               {isZh ? '未認證場地' : 'Unverified'}
                             </span>
                           )}
+                          {distKm != null ? (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-sky-500/18 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                              <Navigation className="h-2.5 w-2.5" />
+                              {formatDistanceWalk(distKm, isZh)}
+                            </span>
+                          ) : geo ? (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-white/5 px-1.5 py-0.5 text-[10px] font-medium text-[#9aa3b2]">
+                              <TrainFront className="h-2.5 w-2.5 text-red-400/80" />
+                              {isZh ? `近 ${geo.nearestMtrZh}站` : `Near ${geo.nearestMtrEn}`}
+                            </span>
+                          ) : null}
                         </div>
                         <h2 className="text-base font-bold text-white group-hover:text-red-400 transition">
                           {isZh ? gym.nameZh : gym.nameEn}
@@ -1123,7 +1512,15 @@ export default function GymsModule({ locale, onOpenAuth }: Props) {
           onRequestAuth={() => onOpenAuth?.()}
           onClaimGym={(g) => openClaimModal(g)}
           onRatingSubmitted={(gid, st) => {
-            setUserRatings((prev) => ({ ...prev, [gid]: st }));
+            setUserRatings((prev) => {
+              const next = { ...prev, [gid]: st };
+              try {
+                localStorage.setItem(RATINGS_STORAGE_KEY, JSON.stringify(next));
+              } catch {
+                // ignore
+              }
+              return next;
+            });
             refreshFromCloud();
           }}
           onClose={() => setActiveGymId(null)}

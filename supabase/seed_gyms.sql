@@ -1,6 +1,6 @@
 -- ============================================================================
--- 港力 HKBarbell — Seed All 228 Hong Kong Gyms (Unverified Facts Stripped)
--- Includes 160 24/7 Fitness, 19 EFX24, 22 Anytime, 13 GO24/ONYX, 10 Pure, 4 Independent
+-- 港力 HKBarbell — Seed All 256 Hong Kong Gyms (Unverified Facts Stripped)
+-- Includes 160 24/7 Fitness, 28 Snap Fitness, 22 Anytime, 19 EFX24, 13 GO24/ONYX, 10 Pure, 4 Independent
 -- Safe to re-run (updates constraints & keeps verified owner rows intact)
 -- ============================================================================
 alter table public.gyms drop constraint if exists gyms_region_check;
@@ -11,7 +11,7 @@ alter table public.gyms
 alter table public.gyms drop constraint if exists gyms_chain_check;
 alter table public.gyms
   add constraint gyms_chain_check
-  check (chain in ('247', 'anytime', 'efx24', 'go24', 'pure', 'independent'));
+  check (chain in ('247', 'anytime', 'efx24', 'snap', 'go24', 'pure', 'independent'));
 
 insert into public.gyms (
   id, chain, name_zh, name_en, region, district, mtr_zh, mtr_en,
@@ -42,6 +42,202 @@ insert into public.gyms (
 (
   'chai-wan-iron', 'independent', '柴灣重鐵倉庫 (Eastside Powerhouse)', 'Eastside Powerhouse (Chai Wan)',
   'hk-island', '柴灣', '柴灣站 C 出口 5 分鐘', 'Chai Wan MTR Exit C (5 min)',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-sheung-wan', 'snap', 'Snap Fitness（上環）', 'Snap Fitness (Sheung Wan)',
+  'hk-island', '上環', '香港上環德輔道中199號無限極廣場2樓202號舖', 'Shop 202, 2/F, Infinitus Plaza, 199 Des Voeux Rd Central',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-central', 'snap', 'Snap Fitness（中環）', 'Snap Fitness (Central)',
+  'hk-island', '中環', '中環皇后大道中16至18號新世界大廈二座13及15樓', '13/F & 15/F, Tower 2, New World Tower, 16-18 Queen''s Rd Central',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-wan-chai', 'snap', 'Snap Fitness（灣仔）', 'Snap Fitness (Wan Chai)',
+  'hk-island', '灣仔', '香港灣仔杜老誌道5號2樓201-202號舖', 'Shop 201-202, 2/F, 5 Tonnochy Rd, Wan Chai',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-hku', 'snap', 'Snap Fitness（西環（香港大學站））', 'Snap Fitness (HKU (Sai Wan))',
+  'hk-island', '西環', '香港西環皇后大道西511號地下至1樓', 'G/F-1/F, 511 Queen''s Rd West, Sai Wan',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-tin-hau', 'snap', 'Snap Fitness（天后）', 'Snap Fitness (Tin Hau)',
+  'hk-island', '天后', '香港天后英皇道14號僑興大廈1樓', '1/F, Kiu Hing Mansion, 14 King''s Rd, Tin Hau',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-pok-fu-lam', 'snap', 'Snap Fitness（薄扶林）', 'Snap Fitness (Pok Fu Lam)',
+  'hk-island', '薄扶林', '薄扶林置富南區廣場1樓102A舖', 'Shop 102A, 1/F, Chi Fu Landmark, Pok Fu Lam',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-north-point', 'snap', 'Snap Fitness（北角）', 'Snap Fitness (North Point)',
+  'hk-island', '北角', '北角英皇道338號華懋交易廣場二期1樓', '1/F, Two Chinachem Exchange Square, 338 King''s Rd, North Point',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-quarry-bay', 'snap', 'Snap Fitness（鰂魚涌）', 'Snap Fitness (Quarry Bay)',
+  'hk-island', '鰂魚涌', '香港鰂魚涌英皇道1001號17樓', '17/F, 1001 King''s Rd, Quarry Bay',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-sai-wan-ho', 'snap', 'Snap Fitness（西灣河）', 'Snap Fitness (Sai Wan Ho)',
+  'hk-island', '西灣河', '香港西灣河筲箕灣道153號譽．東1樓5號舖', 'Shop 5, 1/F, i·UniQ Grand, 153 Shau Kei Wan Rd, Sai Wan Ho',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-chai-wan', 'snap', 'Snap Fitness（柴灣）', 'Snap Fitness (Chai Wan)',
+  'hk-island', '柴灣', '香港柴灣利眾街34號寶源中心5樓', '5/F, TCL Centre, 34 Lee Chung St, Chai Wan',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-heng-fa-chuen', 'snap', 'Snap Fitness（杏花邨）', 'Snap Fitness (Heng Fa Chuen)',
+  'hk-island', '杏花邨', '香港柴灣杏花邨盛泰道100號杏花新城', 'Paradise Mall, 100 Shing Tai Rd, Heng Fa Chuen',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-tst', 'snap', 'Snap Fitness（尖沙咀）', 'Snap Fitness (Tsim Sha Tsui)',
+  'kowloon', '尖沙咀', '尖沙咀彌敦道27-33號良士大廈1樓', '1/F, Alpha House, 27-33 Nathan Rd, Tsim Sha Tsui',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-prince-edward', 'snap', 'Snap Fitness（太子）', 'Snap Fitness (Prince Edward)',
+  'kowloon', '太子', '九龍太子彌敦道776-778號恆利商業大廈1樓', '1/F, Hanley House, 776-778 Nathan Rd, Prince Edward',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-hung-hom', 'snap', 'Snap Fitness（紅磡）', 'Snap Fitness (Hung Hom)',
+  'kowloon', '紅磡', '香港紅磡機利士南路38號必嘉坊曦匯1樓1703號舖', 'Shop 1703, 1/F, Baker Circle, 38 Gillies Ave South, Hung Hom',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-ho-man-tin', 'snap', 'Snap Fitness（何文田）', 'Snap Fitness (Ho Man Tin)',
+  'kowloon', '何文田', '何文田窩打老道61-63號松亭閣2樓', '2/F, Pine Manor, 61-63 Waterloo Rd, Ho Man Tin',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-to-kwa-wan', 'snap', 'Snap Fitness（土瓜灣）', 'Snap Fitness (To Kwa Wan)',
+  'kowloon', '土瓜灣', '九龍土瓜灣北帝街38號DownTown 38 8號舖', 'Shop 8, DownTown 38, 38 Pak Tai St, To Kwa Wan',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-mei-foo', 'snap', 'Snap Fitness（美孚）', 'Snap Fitness (Mei Foo)',
+  'kowloon', '美孚', '九龍美孚寶輪街1號曼克頓山曼坊商場1樓105C舖', 'Shop 105C, 1/F, Manhattan Mid-Town, 1 Po Lun St, Mei Foo',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-cheung-sha-wan', 'snap', 'Snap Fitness（長沙灣）', 'Snap Fitness (Cheung Sha Wan)',
+  'kowloon', '長沙灣', '長沙灣青山道400號喜盈商場1樓', '1/F, Heya Delight Shopping Centre, 400 Castle Peak Rd',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-kowloon-bay', 'snap', 'Snap Fitness（九龍灣）', 'Snap Fitness (Kowloon Bay)',
+  'kowloon', '九龍灣', '九龍九龍灣常悅道21號The Eastmark 9樓', '9/F, The Eastmark, 21 Sheung Yuet Rd, Kowloon Bay',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-san-po-kong', 'snap', 'Snap Fitness（新蒲崗）', 'Snap Fitness (San Po Kong)',
+  'kowloon', '新蒲崗', '九龍新蒲崗八達街9號宏基中心二期7樓1-5室及8樓1室', '7/F & 8/F, Two Portside, 9 Pat Tat St, San Po Kong',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-kwun-tong', 'snap', 'Snap Fitness（觀塘）', 'Snap Fitness (Kwun Tong)',
+  'kowloon', '觀塘', '九龍觀塘成業街10號電訊一代廣場10樓', '10/F, TG Place, 10 Shing Yip St, Kwun Tong',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-kwai-hing', 'snap', 'Snap Fitness（葵興）', 'Snap Fitness (Kwai Hing)',
+  'new-territories', '葵興', '新界葵興興芳路166-174號新葵興廣場3樓12號舖', 'Shop 12, 3/F, Sun Kwai Hing Plaza, 166-174 Hing Fong Rd',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-tsuen-wan', 'snap', 'Snap Fitness（荃灣）', 'Snap Fitness (Tsuen Wan)',
+  'new-territories', '荃灣', '香港荃灣川龍街88號聯薈3樓301-306室', 'Shop 301-306, 3/F, Laneway, 88 Chuen Lung St, Tsuen Wan',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-tsuen-wan-west', 'snap', 'Snap Fitness（荃灣西）', 'Snap Fitness (Tsuen Wan West)',
+  'new-territories', '荃灣西', '香港新界荃灣青山公路620號麗城薈2期2樓218號舖', 'Shop 218, 2/F, Belvedere Square Phase 2, 620 Castle Peak Rd',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-tko', 'snap', 'Snap Fitness（將軍澳）', 'Snap Fitness (Tseung Kwan O)',
+  'new-territories', '將軍澳', '將軍澳唐俊街23號Monterey Place 1樓1A號舖及地庫', 'B/F & Shop 1A, Monterey Place, 23 Tong Chun St, TKO',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-sha-tin', 'snap', 'Snap Fitness（沙田）', 'Snap Fitness (Sha Tin)',
+  'new-territories', '沙田', '新界沙田瀝源街6號瀝源廣場1樓RB1號舖', 'Unit RB1, 1/F, Lek Yuen Plaza, 6 Lek Yuen St, Sha Tin',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-tai-po', 'snap', 'Snap Fitness（大埔）', 'Snap Fitness (Tai Po)',
+  'new-territories', '大埔', '新界大埔大光里18號大運大廈1樓', '1/F, Tai Wan Building, 18 Tai Kwong Lane, Tai Po',
+  0, 0, false, false, false, false,
+  ARRAY[]::text[], '', '',
+  'approved', false, ''
+),
+(
+  'snap-fanling', 'snap', 'Snap Fitness（粉嶺）', 'Snap Fitness (Fanling)',
+  'new-territories', '粉嶺', '香港粉嶺置嘉里8號嘉福商場地下2號舖', 'Shop 2, G/F, Ka Fuk Shopping Centre, 8 Chi Ka Lane, Fanling',
   0, 0, false, false, false, false,
   ARRAY[]::text[], '', '',
   'approved', false, ''
