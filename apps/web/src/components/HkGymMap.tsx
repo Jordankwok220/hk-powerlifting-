@@ -6,11 +6,13 @@ import {
   Crosshair,
   ExternalLink,
   Minus,
+  Moon,
   Navigation,
   Plus,
   RotateCcw,
   ShieldCheck,
   Star,
+  Sun,
   X,
 } from 'lucide-react';
 import { CHAIN_LABELS, type HkGym } from '@/data/hkData';
@@ -79,6 +81,7 @@ export default function HkGymMap({
   const [center, setCenter] = useState(HK_DEFAULT_CENTER);
   const [zoom, setZoom] = useState(HK_DEFAULT_ZOOM);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [darkMap, setDarkMap] = useState(true);
 
   // Dragging refs
   const dragRef = useRef<{
@@ -121,7 +124,7 @@ export default function HkGymMap({
 
   const centerWorld = useMemo(() => latLngToWorld(center.lat, center.lng, zoom), [center.lat, center.lng, zoom]);
 
-  // Visible CartoDB Dark Matter tiles
+  // Visible official Hong Kong Lands Department (地政總署) keyless XYZ basemap + bilingual label overlay
   const tiles = useMemo(() => {
     const halfW = size.width / 2;
     const halfH = size.height / 2;
@@ -130,24 +133,32 @@ export default function HkGymMap({
     const minTileY = Math.floor((centerWorld.y - halfH) / TILE_SIZE);
     const maxTileY = Math.floor((centerWorld.y + halfH) / TILE_SIZE);
     const maxIdx = Math.pow(2, zoom);
-    const subdomains = ['a', 'b', 'c', 'd'];
+    const langCode = isZh ? 'tc' : 'en';
 
-    const out: Array<{ key: string; url: string; left: number; top: number }> = [];
+    const out: Array<{
+      key: string;
+      baseUrl: string;
+      labelUrl: string;
+      fallbackUrl: string;
+      left: number;
+      top: number;
+    }> = [];
     for (let tx = minTileX; tx <= maxTileX; tx++) {
       for (let ty = minTileY; ty <= maxTileY; ty++) {
         if (ty < 0 || ty >= maxIdx) continue;
         const wrappedX = ((tx % maxIdx) + maxIdx) % maxIdx;
-        const s = subdomains[Math.abs(tx + ty) % subdomains.length];
         out.push({
           key: `${zoom}-${tx}-${ty}`,
-          url: `https://${s}.basemaps.cartocdn.com/dark_all/${zoom}/${wrappedX}/${ty}@2x.png`,
+          baseUrl: `https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/basemap/WGS84/${zoom}/${wrappedX}/${ty}.png`,
+          labelUrl: `https://mapapi.hkmapservice.gov.hk/gs/api/v1.0.0/xyz/label/hk/${langCode}/WGS84/${zoom}/${wrappedX}/${ty}.png`,
+          fallbackUrl: `https://tile.openstreetmap.org/${zoom}/${wrappedX}/${ty}.png`,
           left: tx * TILE_SIZE - centerWorld.x + halfW,
           top: ty * TILE_SIZE - centerWorld.y + halfH,
         });
       }
     }
     return out;
-  }, [centerWorld.x, centerWorld.y, size.width, size.height, zoom]);
+  }, [centerWorld.x, centerWorld.y, size.width, size.height, zoom, isZh]);
 
   // Project visible gym pins
   const projectedPins = useMemo(() => {
@@ -253,23 +264,51 @@ export default function HkGymMap({
         onWheel={handleWheel}
         className="relative h-[430px] w-full cursor-grab select-none overflow-hidden bg-[#0b0e13] touch-none active:cursor-grabbing sm:h-[500px]"
       >
-        {/* Slippy Map Tiles */}
-        <div className="pointer-events-none absolute inset-0">
+        {/* Official HK LandsD Basemap + Bilingual Label Overlay (Zero API Key) */}
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={
+            darkMap
+              ? { filter: 'invert(90%) hue-rotate(180deg) brightness(92%) contrast(94%) saturate(85%)' }
+              : undefined
+          }
+        >
           {tiles.map((tile) => (
-            <img
-              key={tile.key}
-              src={tile.url}
-              alt=""
-              draggable={false}
-              style={{
-                position: 'absolute',
-                left: `${tile.left}px`,
-                top: `${tile.top}px`,
-                width: `${TILE_SIZE}px`,
-                height: `${TILE_SIZE}px`,
-              }}
-              className="opacity-95"
-            />
+            <React.Fragment key={tile.key}>
+              <img
+                src={tile.baseUrl}
+                alt=""
+                draggable={false}
+                onError={(e) => {
+                  const img = e.currentTarget;
+                  if (img.dataset.fallbackApplied) return;
+                  img.dataset.fallbackApplied = '1';
+                  img.src = tile.fallbackUrl;
+                }}
+                style={{
+                  position: 'absolute',
+                  left: `${tile.left}px`,
+                  top: `${tile.top}px`,
+                  width: `${TILE_SIZE}px`,
+                  height: `${TILE_SIZE}px`,
+                }}
+              />
+              <img
+                src={tile.labelUrl}
+                alt=""
+                draggable={false}
+                onError={(e) => {
+                  e.currentTarget.style.display = 'none';
+                }}
+                style={{
+                  position: 'absolute',
+                  left: `${tile.left}px`,
+                  top: `${tile.top}px`,
+                  width: `${TILE_SIZE}px`,
+                  height: `${TILE_SIZE}px`,
+                }}
+              />
+            </React.Fragment>
           ))}
         </div>
 
@@ -366,6 +405,14 @@ export default function HkGymMap({
           </button>
           <button
             type="button"
+            onClick={() => setDarkMap((v) => !v)}
+            title={isZh ? (darkMap ? '切換日間原色地圖' : '切換深色地圖') : darkMap ? 'Light Map' : 'Dark Map'}
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#12161e]/92 text-amber-300 shadow hover:bg-[#1d2330]"
+          >
+            {darkMap ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
+          </button>
+          <button
+            type="button"
             onClick={() => {
               setCenter(anchor ? { lat: anchor.lat, lng: anchor.lng } : HK_DEFAULT_CENTER);
               setZoom(anchor ? 14 : HK_DEFAULT_ZOOM);
@@ -377,9 +424,9 @@ export default function HkGymMap({
           </button>
         </div>
 
-        {/* Attribution */}
-        <div className="pointer-events-none absolute bottom-1.5 right-2 z-10 rounded bg-black/55 px-1.5 py-0.5 text-[9px] text-[#9aa3b2]">
-          © OpenStreetMap · CARTO
+        {/* Attribution (Required by HK Lands Department Open Data Terms) */}
+        <div className="pointer-events-none absolute bottom-1.5 right-2 z-10 rounded bg-black/65 px-2 py-0.5 text-[9px] text-[#c7cfdc]">
+          Map from Lands Department · 香港地政總署
         </div>
 
         {/* Floating Selected Gym Preview Card */}
