@@ -13,7 +13,7 @@ export interface UserProfile {
 
 export interface DbGymRow {
   id: string;
-  chain: '247' | 'anytime' | 'efx24' | 'go24' | 'pure' | 'independent';
+  chain: '247' | 'anytime' | 'efx24' | 'snap' | 'go24' | 'pure' | 'independent';
   name_zh: string;
   name_en: string;
   region: 'hk-island' | 'kowloon' | 'new-territories' | 'islands';
@@ -30,6 +30,10 @@ export interface DbGymRow {
   tags: string[];
   note_zh: string;
   note_en: string;
+  whatsapp_contact?: string;
+  ig_handle?: string;
+  opening_hours?: string;
+  claim_target_id?: string | null;
   status: 'pending' | 'approved' | 'rejected';
   verified: boolean;
   submitted_by?: string | null;
@@ -37,6 +41,27 @@ export interface DbGymRow {
   admin_review_note?: string;
   reviewed_at?: string | null;
   created_at?: string;
+}
+
+export interface DbGymRatingSummary {
+  gym_id: string;
+  avg_rating: number;
+  rating_count: number;
+  avg_rack: number | null;
+  avg_queue: number | null;
+  avg_vibe: number | null;
+}
+
+export interface DbGymReview {
+  gym_id: string;
+  user_id: string;
+  stars: number;
+  rack_score?: number | null;
+  queue_score?: number | null;
+  vibe_score?: number | null;
+  comment: string;
+  reviewer_name?: string;
+  updated_at: string;
 }
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
