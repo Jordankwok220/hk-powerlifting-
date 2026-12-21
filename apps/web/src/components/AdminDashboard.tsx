@@ -29,10 +29,16 @@ interface ReviewGymItem {
   region: string;
   mtrZh: string;
   dropInHkd: number;
+  monthlyHkd: number;
   chalkOk: boolean;
   comboRack: boolean;
   calibratedPlates: boolean;
   open24h: boolean;
+  whatsappContact: string;
+  igHandle: string;
+  openingHours: string;
+  noteZh: string;
+  claimTargetId: string | null;
   status: 'pending' | 'approved' | 'rejected';
   verified: boolean;
   ownerProof: string;
@@ -57,10 +63,16 @@ function mapDbRow(row: DbGymRow): ReviewGymItem {
     region: row.region,
     mtrZh: row.mtr_zh,
     dropInHkd: row.drop_in_hkd,
+    monthlyHkd: row.monthly_hkd || 0,
     chalkOk: row.chalk_ok,
     comboRack: row.combo_rack,
     calibratedPlates: row.calibrated_plates,
     open24h: row.open_24h,
+    whatsappContact: row.whatsapp_contact || '',
+    igHandle: row.ig_handle || '',
+    openingHours: row.opening_hours || '',
+    noteZh: row.note_zh || '',
+    claimTargetId: row.claim_target_id || null,
     status: row.status,
     verified: row.verified,
     ownerProof: row.owner_proof || '',
@@ -79,14 +91,20 @@ function mapLocalGym(g: HkGym): ReviewGymItem {
     region: g.region,
     mtrZh: g.mtrZh,
     dropInHkd: g.dropInHkd,
+    monthlyHkd: g.monthlyHkd || 0,
     chalkOk: g.allowsDryChalk,
     comboRack: g.hasComboRack,
     calibratedPlates: g.hasCalibratedPlates,
     open24h: g.is24Hours,
+    whatsappContact: g.whatsappContact || '',
+    igHandle: g.igHandle || '',
+    openingHours: g.openingHours || '',
+    noteZh: g.notesZh || '',
+    claimTargetId: g.claimTargetId || null,
     status: g.status,
     verified: g.verified,
     ownerProof: g.ownerProof || '官方預設資料',
-    adminReviewNote: '',
+    adminReviewNote: g.adminReviewNote || '',
     source: 'local',
   };
 }
@@ -153,10 +171,48 @@ export default function AdminDashboard() {
     gymId: string,
     nextStatus: 'pending' | 'approved' | 'rejected',
   ) => {
-    const note = notesDraft[gymId] ?? items.find((i) => i.id === gymId)?.adminReviewNote ?? '';
+    const current = items.find((i) => i.id === gymId);
+    if (!current) return;
+    const note = notesDraft[gymId] ?? current.adminReviewNote ?? '';
     const supabase = getSupabaseClient();
 
-    if (supabase && items.find((i) => i.id === gymId)?.source === 'supabase') {
+    if (supabase && current.source === 'supabase') {
+      if (nextStatus === 'approved' && current.claimTargetId) {
+        // Merge verified owner details directly onto the existing target gym to avoid duplicates
+        const { error: mergeErr } = await supabase
+          .from('gyms')
+          .update({
+            drop_in_hkd: current.dropInHkd,
+            monthly_hkd: current.monthlyHkd,
+            chalk_ok: current.chalkOk,
+            combo_rack: current.comboRack,
+            calibrated_plates: current.calibratedPlates,
+            open_24h: current.open24h,
+            whatsapp_contact: current.whatsappContact,
+            ig_handle: current.igHandle,
+            opening_hours: current.openingHours,
+            note_zh: current.noteZh,
+            note_en: current.noteZh,
+            owner_proof: current.ownerProof,
+            admin_review_note: note,
+            status: 'approved',
+            verified: true,
+            reviewed_by: user?.id,
+            reviewed_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+          })
+          .eq('id', current.claimTargetId);
+
+        if (mergeErr) {
+          flashToast(`合併認領失敗：${mergeErr.message}`);
+          return;
+        }
+        await supabase.from('gyms').delete().eq('id', gymId);
+        await loadGyms();
+        flashToast('✓ 已通過認領認證，資料已直接合併至現有場地並公開！');
+        return;
+      }
+
       const { error } = await supabase
         .from('gyms')
         .update({
@@ -182,8 +238,9 @@ export default function AdminDashboard() {
         if (existsIdx >= 0) {
           existing[existsIdx] = {
             ...existing[existsIdx],
-            status: nextStatus === 'rejected' ? 'pending' : nextStatus,
+            status: nextStatus,
             verified: nextStatus === 'approved',
+            adminReviewNote: note,
           };
           localStorage.setItem(PENDING_GYMS_STORAGE_KEY, JSON.stringify(existing));
         }
@@ -449,6 +506,11 @@ export default function AdminDashboard() {
                             ? '✓ 已認證上線'
                             : '✕ 已拒絕'}
                       </span>
+                      {item.claimTargetId && (
+                        <span className="rounded bg-blue-500/20 px-2 py-0.5 text-blue-300">
+                          🏷 認領現有場地 ({item.claimTargetId})
+                        </span>
+                      )}
                       <span className="rounded bg-white/8 px-2 py-0.5 text-[#c7cfdc]">
                         {CHAIN_LABELS[item.chain]?.zh || item.chain}
                       </span>
@@ -460,19 +522,27 @@ export default function AdminDashboard() {
                   </div>
 
                   <div className="rounded-lg bg-[#0d0f12] px-3 py-1.5 text-right font-mono-num text-xs">
-                    <div className="text-[10px] text-[#9aa3b2]">Drop-in</div>
+                    <div className="text-[10px] text-[#9aa3b2]">Drop-in / 月費</div>
                     <div className="font-bold text-white">
                       {item.dropInHkd > 0 ? `HK$${item.dropInHkd}` : '會員制'}
+                      {item.monthlyHkd > 0 ? ` · ~HK$${item.monthlyHkd}` : ''}
                     </div>
                   </div>
                 </div>
 
                 {/* Owner Verification Proof Box */}
-                <div className="rounded-lg border border-blue-500/25 bg-blue-500/10 p-3 text-xs">
+                <div className="rounded-lg border border-blue-500/25 bg-blue-500/10 p-3 text-xs space-y-1">
                   <div className="font-semibold text-blue-300">場主提交認證憑證（商業登記 / IG / 聯絡方式）：</div>
-                  <div className="mt-1 font-mono text-white break-all">
+                  <div className="font-mono text-white break-all">
                     {item.ownerProof || '（未填寫）'}
                   </div>
+                  {(item.whatsappContact || item.igHandle || item.openingHours) && (
+                    <div className="flex flex-wrap gap-3 pt-1 text-[11px] text-[#c7cfdc]">
+                      {item.whatsappContact && <span>WhatsApp: {item.whatsappContact}</span>}
+                      {item.igHandle && <span>IG: {item.igHandle}</span>}
+                      {item.openingHours && <span>營業時間: {item.openingHours}</span>}
+                    </div>
+                  )}
                 </div>
 
                 {/* Equipment tags */}

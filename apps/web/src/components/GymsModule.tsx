@@ -1,56 +1,136 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { DICTIONARY, type Locale } from '@hkbarbell/i18n';
-import { MapPin, ExternalLink, Search, Plus, X, Check, Star, ShieldCheck, Clock, Heart } from 'lucide-react';
+import {
+  MapPin,
+  ExternalLink,
+  Search,
+  Plus,
+  X,
+  Check,
+  Star,
+  ShieldCheck,
+  Clock,
+  Heart,
+  MessageSquare,
+  ArrowUpDown,
+  Cloud,
+} from 'lucide-react';
 import { CHAIN_LABELS, HK_GYMS, type HkGym, type HkGymChain, type HkRegion } from '@/data/hkData';
-import { getSupabaseClient } from '@/lib/supabase';
+import {
+  getSupabaseClient,
+  isSupabaseConfigured,
+  type DbGymRatingSummary,
+  type DbGymRow,
+} from '@/lib/supabase';
 import { useAuth } from './AuthContext';
+import GymDetailModal from './GymDetailModal';
 
 interface Props {
   locale: Locale;
+  onOpenAuth?: () => void;
 }
+
+type SortMode = 'rating' | 'reviews' | 'verified' | 'name';
 
 const RATINGS_STORAGE_KEY = 'hkbarbell_gym_user_ratings_v1';
 const PENDING_GYMS_STORAGE_KEY = 'hkbarbell_custom_gyms_v1';
 const FAVORITES_STORAGE_KEY = 'hkbarbell_gym_favorites_v1';
 const PAGE_SIZE = 24;
 
-export default function GymsModule({ locale }: Props) {
+function dbRowToHkGym(row: DbGymRow): HkGym {
+  return {
+    id: row.id,
+    nameZh: row.name_zh,
+    nameEn: row.name_en,
+    chain: row.chain,
+    region: row.region,
+    districtZh: row.district || '',
+    districtEn: row.district || '',
+    mtrZh: row.mtr_zh || row.address || '',
+    mtrEn: row.mtr_en || row.address || '',
+    dropInHkd: row.drop_in_hkd || 0,
+    monthlyHkd: row.monthly_hkd || 0,
+    allowsDryChalk: Boolean(row.chalk_ok),
+    hasComboRack: Boolean(row.combo_rack),
+    hasCalibratedPlates: Boolean(row.calibrated_plates),
+    is24Hours: Boolean(row.open_24h),
+    ratingAvg: 0,
+    ratingCount: 0,
+    verified: Boolean(row.verified),
+    status: row.status,
+    ownerProof: row.owner_proof || '',
+    adminReviewNote: row.admin_review_note || '',
+    whatsappContact: row.whatsapp_contact || '',
+    igHandle: row.ig_handle || '',
+    openingHours: row.opening_hours || '',
+    claimTargetId: row.claim_target_id || null,
+    equipmentHighlights: Array.isArray(row.tags) ? row.tags : [],
+    notesZh: row.note_zh || '',
+    notesEn: row.note_en || '',
+    mapsQuery: encodeURIComponent(`${row.name_zh} ${row.mtr_zh || row.district} Hong Kong`),
+  };
+}
+
+export default function GymsModule({ locale, onOpenAuth }: Props) {
   const { user } = useAuth();
   const t = DICTIONARY[locale];
   const isZh = locale === 'zh-HK';
+  const cloudEnabled = isSupabaseConfigured();
 
   const [gyms, setGyms] = useState<HkGym[]>(HK_GYMS);
+  const [ratingSummaries, setRatingSummaries] = useState<Record<string, DbGymRatingSummary>>({});
   const [userRatings, setUserRatings] = useState<Record<string, number>>({});
   const [favorites, setFavorites] = useState<string[]>([]);
   const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [chainFilter, setChainFilter] = useState<'all' | HkGymChain>('all');
   const [region, setRegion] = useState<'all' | HkRegion>('all');
+  const [districtFilter, setDistrictFilter] = useState<string>('all');
+  const [sortBy, setSortBy] = useState<SortMode>('rating');
   const [search, setSearch] = useState('');
   const [verifiedOnly, setVerifiedOnly] = useState(false);
   const [chalkOnly, setChalkOnly] = useState(false);
   const [comboRackOnly, setComboRackOnly] = useState(false);
   const [calibratedOnly, setCalibratedOnly] = useState(false);
   const [open24hOnly, setOpen24hOnly] = useState(false);
+  const [cloudSynced, setCloudSynced] = useState(false);
 
-  // Owner submission modal + Pending review drawer
+  // Active gym detail modal
+  const [activeGymId, setActiveGymId] = useState<string | null>(null);
+
+  // Owner submission / claim modal + Pending status drawer
   const [showModal, setShowModal] = useState(false);
   const [showPendingDrawer, setShowPendingDrawer] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
 
   // Form state
+  const [claimTargetId, setClaimTargetId] = useState<string | null>(null);
   const [newName, setNewName] = useState('');
   const [newChain, setNewChain] = useState<HkGymChain>('independent');
   const [newRegion, setNewRegion] = useState<HkRegion>('kowloon');
   const [newDistrict, setNewDistrict] = useState('');
   const [newMtr, setNewMtr] = useState('');
   const [newDropIn, setNewDropIn] = useState(120);
+  const [newMonthly, setNewMonthly] = useState(780);
+  const [newOpeningHours, setNewOpeningHours] = useState('');
+  const [newWhatsapp, setNewWhatsapp] = useState('');
+  const [newIg, setNewIg] = useState('');
+  const [newNote, setNewNote] = useState('');
   const [newProof, setNewProof] = useState('');
   const [newChalk, setNewChalk] = useState(true);
   const [newCombo, setNewCombo] = useState(true);
+  const [newCalibrated, setNewCalibrated] = useState(false);
+  const [new24h, setNew24h] = useState(false);
 
+  const flashToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg(''), 2800);
+  };
+
+  // Load local cache first (instant render)
   useEffect(() => {
     try {
       const savedRatings = localStorage.getItem(RATINGS_STORAGE_KEY);
@@ -61,7 +141,8 @@ export default function GymsModule({ locale }: Props) {
       if (savedCustom) {
         const parsed = JSON.parse(savedCustom) as HkGym[];
         if (Array.isArray(parsed) && parsed.length > 0) {
-          setGyms([...parsed, ...HK_GYMS]);
+          const customIds = new Set(parsed.map((c) => c.id));
+          setGyms([...parsed, ...HK_GYMS.filter((b) => !customIds.has(b.id))]);
         }
       }
     } catch {
@@ -69,9 +150,95 @@ export default function GymsModule({ locale }: Props) {
     }
   }, []);
 
+  // Pull live gyms, aggregated community ratings, and signed-in user favorites/ratings from Supabase
+  const refreshFromCloud = useCallback(async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase) return;
+
+    try {
+      const [{ data: gymRows }, { data: summaryRows }] = await Promise.all([
+        supabase.from('gyms').select('*').order('updated_at', { ascending: false }),
+        supabase.from('gym_rating_summary').select('*'),
+      ]);
+
+      if (Array.isArray(gymRows) && gymRows.length > 0) {
+        const dbMap = new Map<string, HkGym>();
+        for (const row of gymRows as DbGymRow[]) {
+          dbMap.set(row.id, dbRowToHkGym(row));
+        }
+        const mergedBuiltIn = HK_GYMS.map((base) => {
+          const override = dbMap.get(base.id);
+          if (!override) return base;
+          dbMap.delete(base.id);
+          return {
+            ...base,
+            ...override,
+            mapsQuery: base.mapsQuery,
+          };
+        });
+        const extraFromDb = Array.from(dbMap.values());
+        setGyms([...extraFromDb, ...mergedBuiltIn]);
+      }
+
+      if (Array.isArray(summaryRows)) {
+        const nextMap: Record<string, DbGymRatingSummary> = {};
+        for (const s of summaryRows as DbGymRatingSummary[]) {
+          nextMap[s.gym_id] = {
+            gym_id: s.gym_id,
+            avg_rating: Number(s.avg_rating) || 0,
+            rating_count: Number(s.rating_count) || 0,
+            avg_rack: s.avg_rack != null ? Number(s.avg_rack) : null,
+            avg_queue: s.avg_queue != null ? Number(s.avg_queue) : null,
+            avg_vibe: s.avg_vibe != null ? Number(s.avg_vibe) : null,
+          };
+        }
+        setRatingSummaries(nextMap);
+      }
+
+      if (user && !user.id.startsWith('demo-')) {
+        const [{ data: myRatings }, { data: myFavs }] = await Promise.all([
+          supabase.from('gym_ratings').select('gym_id, stars').eq('user_id', user.id),
+          supabase.from('gym_favorites').select('gym_id').eq('user_id', user.id),
+        ]);
+        if (Array.isArray(myRatings)) {
+          const map: Record<string, number> = {};
+          for (const r of myRatings) map[r.gym_id] = Number(r.stars);
+          setUserRatings(map);
+        }
+        if (Array.isArray(myFavs)) {
+          setFavorites(myFavs.map((f) => f.gym_id));
+        }
+      }
+      setCloudSynced(true);
+    } catch {
+      // graceful offline fallback
+    }
+  }, [user]);
+
+  useEffect(() => {
+    refreshFromCloud();
+  }, [refreshFromCloud]);
+
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
-  }, [chainFilter, region, search, verifiedOnly, chalkOnly, comboRackOnly, calibratedOnly, open24hOnly, favoritesOnly]);
+  }, [
+    chainFilter,
+    region,
+    districtFilter,
+    sortBy,
+    search,
+    verifiedOnly,
+    chalkOnly,
+    comboRackOnly,
+    calibratedOnly,
+    open24hOnly,
+    favoritesOnly,
+  ]);
+
+  // Reset sub-district when region changes
+  useEffect(() => {
+    setDistrictFilter('all');
+  }, [region]);
 
   const toggleFavorite = (gymId: string) => {
     setFavorites((prev) => {
@@ -103,11 +270,6 @@ export default function GymsModule({ locale }: Props) {
     });
   };
 
-  const flashToast = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(''), 2600);
-  };
-
   const persistCustomGyms = (allGyms: HkGym[]) => {
     const builtInIds = new Set(HK_GYMS.map((g) => g.id));
     const customOnly = allGyms.filter((g) => !builtInIds.has(g.id));
@@ -118,7 +280,14 @@ export default function GymsModule({ locale }: Props) {
     }
   };
 
-  const handleRateGym = (gymId: string, stars: number) => {
+  const handleRateGym = async (gymId: string, stars: number) => {
+    // Login-gated ratings to prevent spam
+    if (!user) {
+      flashToast(isZh ? '請先登入港力會員再提交健力友好度評分' : 'Please sign in to rate gyms');
+      onOpenAuth?.();
+      return;
+    }
+
     const nextRatings = { ...userRatings, [gymId]: stars };
     setUserRatings(nextRatings);
     try {
@@ -126,25 +295,104 @@ export default function GymsModule({ locale }: Props) {
     } catch {
       // ignore
     }
+
     const supabase = getSupabaseClient();
-    if (supabase && user && !user.id.startsWith('demo-')) {
-      supabase
-        .from('gym_ratings')
-        .upsert({ gym_id: gymId, user_id: user.id, stars, updated_at: new Date().toISOString() })
-        .then(() => {});
+    if (supabase && !user.id.startsWith('demo-')) {
+      const { error } = await supabase.from('gym_ratings').upsert({
+        gym_id: gymId,
+        user_id: user.id,
+        stars,
+        reviewer_name: user.display_name || user.email.split('@')[0],
+        updated_at: new Date().toISOString(),
+      });
+      if (!error) {
+        refreshFromCloud();
+      }
+    } else {
+      // Optimistic local summary update in demo mode
+      setRatingSummaries((prev) => ({
+        ...prev,
+        [gymId]: {
+          gym_id: gymId,
+          avg_rating: stars,
+          rating_count: Math.max(1, prev[gymId]?.rating_count || 0),
+          avg_rack: prev[gymId]?.avg_rack ?? null,
+          avg_queue: prev[gymId]?.avg_queue ?? null,
+          avg_vibe: prev[gymId]?.avg_vibe ?? null,
+        },
+      }));
     }
     flashToast(isZh ? `已為此場地評分：${stars} ★（健力友好度）` : `Rated ${stars} ★ for Powerlifting-Friendliness`);
   };
 
-  const getDisplayRating = (gym: HkGym) => {
-    const userVal = userRatings[gym.id];
-    if (!userVal) return { avg: gym.ratingAvg, count: gym.ratingCount };
-    const total = gym.ratingAvg * gym.ratingCount + userVal;
-    const count = gym.ratingCount + 1;
-    return { avg: Number((total / count).toFixed(1)), count };
+  const getDisplayRating = useCallback(
+    (gym: HkGym) => {
+      const cloudSum = ratingSummaries[gym.id];
+      if (cloudSum && cloudSum.rating_count > 0) {
+        return { avg: cloudSum.avg_rating, count: cloudSum.rating_count };
+      }
+      const userVal = userRatings[gym.id];
+      if (!userVal) return { avg: gym.ratingAvg, count: gym.ratingCount };
+      const total = gym.ratingAvg * gym.ratingCount + userVal;
+      const count = gym.ratingCount + 1;
+      return { avg: Number((total / count).toFixed(1)), count };
+    },
+    [ratingSummaries, userRatings],
+  );
+
+  const openClaimModal = (gym: HkGym) => {
+    setClaimTargetId(gym.id);
+    setNewName(isZh ? gym.nameZh : gym.nameEn);
+    setNewChain(gym.chain);
+    setNewRegion(gym.region);
+    setNewDistrict(gym.districtZh);
+    setNewMtr(gym.mtrZh);
+    setNewDropIn(gym.dropInHkd || 0);
+    setNewMonthly(gym.monthlyHkd || 0);
+    setNewOpeningHours(gym.openingHours || '');
+    setNewWhatsapp(gym.whatsappContact || '');
+    setNewIg(gym.igHandle || '');
+    setNewNote(gym.notesZh || '');
+    setNewProof('');
+    setShowModal(true);
   };
 
-  const pendingGyms = useMemo(() => gyms.filter((g) => g.status === 'pending'), [gyms]);
+  const openNewGymModal = () => {
+    setClaimTargetId(null);
+    setNewName('');
+    setNewChain('independent');
+    setNewRegion('kowloon');
+    setNewDistrict('');
+    setNewMtr('');
+    setNewDropIn(120);
+    setNewMonthly(780);
+    setNewOpeningHours('');
+    setNewWhatsapp('');
+    setNewIg('');
+    setNewNote('');
+    setNewProof('');
+    setShowModal(true);
+  };
+
+  const pendingGyms = useMemo(
+    () => gyms.filter((g) => g.status === 'pending' || g.status === 'rejected'),
+    [gyms],
+  );
+
+  // Top districts for the currently selected region
+  const regionDistricts = useMemo(() => {
+    if (region === 'all') return [];
+    const counts = new Map<string, number>();
+    for (const g of gyms) {
+      if (g.status !== 'approved' || g.region !== region) continue;
+      const d = g.districtZh.trim();
+      if (!d) continue;
+      counts.set(d, (counts.get(d) || 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 12);
+  }, [gyms, region]);
 
   const filteredApproved = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -155,6 +403,7 @@ export default function GymsModule({ locale }: Props) {
         if (verifiedOnly && !g.verified) return false;
         if (chainFilter !== 'all' && g.chain !== chainFilter) return false;
         if (region !== 'all' && g.region !== region) return false;
+        if (districtFilter !== 'all' && g.districtZh !== districtFilter) return false;
         if (chalkOnly && (!g.verified || !g.allowsDryChalk)) return false;
         if (comboRackOnly && (!g.verified || !g.hasComboRack)) return false;
         if (calibratedOnly && (!g.verified || !g.hasCalibratedPlates)) return false;
@@ -171,21 +420,62 @@ export default function GymsModule({ locale }: Props) {
       .sort((a, b) => {
         const ra = getDisplayRating(a);
         const rb = getDisplayRating(b);
+        if (sortBy === 'reviews') {
+          if (rb.count !== ra.count) return rb.count - ra.count;
+          return rb.avg - ra.avg;
+        }
+        if (sortBy === 'verified') {
+          if (Number(b.verified) !== Number(a.verified)) return Number(b.verified) - Number(a.verified);
+          return rb.avg - ra.avg;
+        }
+        if (sortBy === 'name') {
+          return a.nameZh.localeCompare(b.nameZh, 'zh-Hant');
+        }
+        // Default: highest rated, then most reviews, then verified
         if (rb.avg !== ra.avg) return rb.avg - ra.avg;
+        if (rb.count !== ra.count) return rb.count - ra.count;
         return Number(b.verified) - Number(a.verified);
       });
-  }, [gyms, userRatings, favorites, favoritesOnly, verifiedOnly, chainFilter, region, search, chalkOnly, comboRackOnly, calibratedOnly, open24hOnly]);
+  }, [
+    gyms,
+    getDisplayRating,
+    favorites,
+    favoritesOnly,
+    verifiedOnly,
+    chainFilter,
+    region,
+    districtFilter,
+    sortBy,
+    search,
+    chalkOnly,
+    comboRackOnly,
+    calibratedOnly,
+    open24hOnly,
+  ]);
 
   const visibleGyms = useMemo(
     () => filteredApproved.slice(0, visibleCount),
     [filteredApproved, visibleCount],
   );
 
+  const activeGym = useMemo(
+    () => (activeGymId ? gyms.find((g) => g.id === activeGymId) || null : null),
+    [activeGymId, gyms],
+  );
+
   const handleSubmitGym = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() || !newDistrict.trim() || !newProof.trim()) return;
+
+    if (cloudEnabled && (!user || user.id.startsWith('demo-'))) {
+      flashToast(isZh ? '請先登入港力會員再提交場主認證申請' : 'Please sign in to submit an owner verification request');
+      onOpenAuth?.();
+      return;
+    }
+
+    const submissionId = claimTargetId ? `claim-${claimTargetId}-${Date.now()}` : `owner-${Date.now()}`;
     const created: HkGym = {
-      id: `owner-${Date.now()}`,
+      id: submissionId,
       nameZh: newName.trim(),
       nameEn: newName.trim(),
       chain: newChain,
@@ -194,30 +484,38 @@ export default function GymsModule({ locale }: Props) {
       districtEn: newDistrict.trim(),
       mtrZh: newMtr.trim() || newDistrict.trim(),
       mtrEn: newMtr.trim() || newDistrict.trim(),
-      dropInHkd: newDropIn,
-      monthlyHkd: 780,
+      dropInHkd: Number(newDropIn) || 0,
+      monthlyHkd: Number(newMonthly) || 0,
       allowsDryChalk: newChalk,
       hasComboRack: newCombo,
-      hasCalibratedPlates: true,
-      is24Hours: false,
-      ratingAvg: 5.0,
-      ratingCount: 1,
+      hasCalibratedPlates: newCalibrated,
+      is24Hours: new24h,
+      ratingAvg: 0,
+      ratingCount: 0,
       verified: false,
       status: 'pending',
       ownerProof: newProof.trim(),
-      equipmentHighlights: [newCombo ? 'Combo Rack' : 'Power Rack', newChalk ? 'Dry Chalk OK' : 'Liquid Chalk'],
-      notesZh: '由場主提交上架申請，已附認證資料待管理員核實。',
-      notesEn: 'Owner submission awaiting verification.',
+      whatsappContact: newWhatsapp.trim(),
+      igHandle: newIg.trim(),
+      openingHours: newOpeningHours.trim(),
+      claimTargetId,
+      equipmentHighlights: [
+        newCombo ? 'Combo Rack' : 'Power Rack',
+        newChalk ? 'Dry Chalk OK' : 'Liquid Chalk',
+        ...(newCalibrated ? ['Calibrated kg'] : []),
+      ],
+      notesZh: newNote.trim(),
+      notesEn: newNote.trim(),
       mapsQuery: encodeURIComponent(`${newName.trim()} ${newDistrict.trim()} Hong Kong`),
     };
+
     const next = [created, ...gyms];
     setGyms(next);
     persistCustomGyms(next);
 
-    // Sync to Supabase if configured & signed in with real Supabase user
     const supabase = getSupabaseClient();
     if (supabase && user && !user.id.startsWith('demo-')) {
-      await supabase.from('gyms').insert({
+      const { error } = await supabase.from('gyms').insert({
         id: created.id,
         chain: created.chain,
         name_zh: created.nameZh,
@@ -235,40 +533,53 @@ export default function GymsModule({ locale }: Props) {
         tags: created.equipmentHighlights,
         note_zh: created.notesZh,
         note_en: created.notesEn,
+        whatsapp_contact: created.whatsappContact,
+        ig_handle: created.igHandle,
+        opening_hours: created.openingHours,
+        claim_target_id: created.claimTargetId,
         status: 'pending',
         verified: false,
         submitted_by: user.id,
         owner_proof: created.ownerProof,
       });
+      if (error) {
+        flashToast(isZh ? `提交失敗：${error.message}` : `Submission failed: ${error.message}`);
+        return;
+      }
     }
 
+    setClaimTargetId(null);
     setNewName('');
     setNewDistrict('');
     setNewMtr('');
     setNewProof('');
+    setNewNote('');
     setShowModal(false);
     setShowPendingDrawer(true);
     flashToast(
-      isZh ? '已提交場主認證申請！管理員可於 /admin 審核上線。' : 'Submitted! Admin can verify & publish at /admin.',
+      isZh
+        ? '✓ 已提交場主認證申請！管理員於 /admin 核實後會自動公開資料。'
+        : '✓ Submitted! Admin will verify and publish via /admin.',
     );
-  };
-
-  const handleApproveGym = (id: string) => {
-    const next = gyms.map((g) => (g.id === id ? { ...g, status: 'approved' as const, verified: true } : g));
-    setGyms(next);
-    persistCustomGyms(next);
-    flashToast(isZh ? '場地已通過認證並正式上線！' : 'Gym verified and published live!');
   };
 
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-white">{t.gyms.title}</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-2xl font-bold tracking-tight text-white">{t.gyms.title}</h1>
+            {cloudSynced && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300">
+                <Cloud className="h-3 w-3" />
+                {isZh ? '全港評分即時同步' : 'Live Ratings'}
+              </span>
+            )}
+          </div>
           <p className="mt-1 text-sm text-[#9aa3b2]">
             {isZh
-              ? '按連鎖品牌、健力友好評分與器材篩選；場主需經認證審核方可上架'
-              : 'Filter by HK chain brands, powerlifting rating & equipment; owner listings require verification'}
+              ? '涵蓋全港 256 間分店，舉友實名評分健力友好度與短評；收費與器材僅於場主認證後公開'
+              : '256 HK gyms with community Powerlifting-Friendly ratings & reviews; specs/fees published only after owner verification'}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -279,13 +590,13 @@ export default function GymsModule({ locale }: Props) {
               className="btn-secondary inline-flex items-center gap-1.5 rounded-lg border-amber-500/40 px-3 py-2 text-xs font-semibold text-amber-300"
             >
               <Clock className="h-3.5 w-3.5" />
-              {isZh ? `待認證審核 (${pendingGyms.length})` : `Pending Review (${pendingGyms.length})`}
+              {isZh ? `我的申請狀態 (${pendingGyms.length})` : `My Submissions (${pendingGyms.length})`}
             </button>
           )}
           <button
             type="button"
             id="btn-report-gym"
-            onClick={() => setShowModal(true)}
+            onClick={openNewGymModal}
             className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold"
           >
             <Plus className="h-4 w-4" />
@@ -301,21 +612,32 @@ export default function GymsModule({ locale }: Props) {
         </div>
       )}
 
-      {/* Pending Verification Drawer (Owner / Admin Preview) */}
+      {/* Owner Submission Status Drawer (Production-Safe — no public approve button) */}
       {showPendingDrawer && pendingGyms.length > 0 && (
         <div className="surface-card space-y-3 rounded-xl border-amber-500/30 p-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-sm font-bold text-amber-300">
               <Clock className="h-4 w-4" />
-              <span>{isZh ? '待認證審核場地（未認證前不會公開顯示）' : 'Pending Verification Queue'}</span>
+              <span>{isZh ? '場主認證申請進度（核實後方公開）' : 'Owner Verification Queue'}</span>
             </div>
-            <button
-              type="button"
-              onClick={() => setShowPendingDrawer(false)}
-              className="text-xs text-[#9aa3b2] hover:text-white"
-            >
-              <X className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-2">
+              {user?.role === 'admin' && (
+                <Link
+                  href="/admin"
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-500"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  {isZh ? '前往 /admin 審核' : 'Review in /admin'}
+                </Link>
+              )}
+              <button
+                type="button"
+                onClick={() => setShowPendingDrawer(false)}
+                className="text-xs text-[#9aa3b2] hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
           </div>
           <div className="space-y-2">
             {pendingGyms.map((pg) => (
@@ -324,24 +646,39 @@ export default function GymsModule({ locale }: Props) {
                 className="surface-inset flex flex-wrap items-center justify-between gap-2 rounded-lg p-3 text-xs"
               >
                 <div>
-                  <div className="font-bold text-white">
-                    {pg.nameZh}{' '}
-                    <span className="ml-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] text-amber-300">
-                      {isZh ? '審核中' : 'Pending'}
+                  <div className="flex flex-wrap items-center gap-1.5 font-bold text-white">
+                    <span>{pg.nameZh}</span>
+                    {pg.claimTargetId && (
+                      <span className="rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] text-blue-300">
+                        {isZh ? '認領認證' : 'Claim'}
+                      </span>
+                    )}
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] ${
+                        pg.status === 'rejected'
+                          ? 'bg-red-500/20 text-red-300'
+                          : 'bg-amber-500/20 text-amber-300'
+                      }`}
+                    >
+                      {pg.status === 'rejected'
+                        ? isZh
+                          ? '未通過'
+                          : 'Rejected'
+                        : isZh
+                          ? '審核中'
+                          : 'Pending'}
                     </span>
                   </div>
                   <div className="mt-0.5 text-[#9aa3b2]">
-                    {pg.districtZh} · {isZh ? '認證資料' : 'Proof'}: {pg.ownerProof}
+                    {pg.districtZh} · {isZh ? '認證憑證' : 'Proof'}: {pg.ownerProof}
                   </div>
+                  {pg.adminReviewNote && (
+                    <div className="mt-1 text-[11px] text-amber-300">
+                      {isZh ? '審核備註：' : 'Note: '}
+                      {pg.adminReviewNote}
+                    </div>
+                  )}
                 </div>
-                <button
-                  type="button"
-                  onClick={() => handleApproveGym(pg.id)}
-                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5" />
-                  {isZh ? '核實並上架 (模擬審核)' : 'Verify & Publish'}
-                </button>
               </div>
             ))}
           </div>
@@ -353,7 +690,7 @@ export default function GymsModule({ locale }: Props) {
         {/* Chain Quick Tags */}
         <div>
           <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-[#9aa3b2]">
-            {isZh ? '快速篩選你 JOIN 咗嘅連鎖健身室 / 獨立鐵館' : 'Quick Filter by Chain / Independent'}
+            {isZh ? '快速篩選連鎖健身室 / 獨立鐵館' : 'Quick Filter by Chain / Independent'}
           </div>
           <div className="flex flex-wrap gap-1.5">
             {(
@@ -361,10 +698,11 @@ export default function GymsModule({ locale }: Props) {
                 { id: 'all', label: t.common.all },
                 { id: 'independent', label: isZh ? CHAIN_LABELS.independent.zh : CHAIN_LABELS.independent.en },
                 { id: '247', label: CHAIN_LABELS['247'].zh },
-                { id: 'efx24', label: CHAIN_LABELS.efx24.zh },
+                { id: 'snap', label: CHAIN_LABELS.snap.zh },
                 { id: 'anytime', label: CHAIN_LABELS.anytime.zh },
-                { id: 'pure', label: CHAIN_LABELS.pure.zh },
+                { id: 'efx24', label: CHAIN_LABELS.efx24.zh },
                 { id: 'go24', label: CHAIN_LABELS.go24.zh },
+                { id: 'pure', label: CHAIN_LABELS.pure.zh },
               ] as const
             ).map((c) => {
               const cnt = gyms.filter((g) => g.status === 'approved' && (c.id === 'all' || g.chain === c.id)).length;
@@ -384,21 +722,47 @@ export default function GymsModule({ locale }: Props) {
           </div>
         </div>
 
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6b7485]" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={
-              isZh
-                ? '搜尋分店、港鐵站、地區或器材（例：24/7、Eleiko、觀塘）'
-                : 'Search branch, MTR station, district or rack (e.g. 24/7, Eleiko, Kwun Tong)'
-            }
-            className="input-iron w-full rounded-lg py-2.5 pl-9 pr-3 text-sm"
-          />
+        {/* Search + Sort Row */}
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="relative flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#6b7485]" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder={
+                isZh
+                  ? '搜尋分店、地區或街道（例：EFX24、Snap、觀塘、尖沙咀）'
+                  : 'Search branch, district or address (e.g. EFX24, Snap, Kwun Tong)'
+              }
+              className="input-iron w-full rounded-lg py-2.5 pl-9 pr-3 text-sm"
+            />
+          </div>
+          <div className="flex items-center gap-1.5">
+            <ArrowUpDown className="h-4 w-4 shrink-0 text-[#6b7485]" />
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as SortMode)}
+              aria-label="Sort gyms"
+              className="input-iron rounded-lg px-3 py-2.5 text-xs font-semibold"
+            >
+              <option value="rating" className="bg-[#15181e]">
+                {isZh ? '排序：評分最高' : 'Sort: Highest Rated'}
+              </option>
+              <option value="reviews" className="bg-[#15181e]">
+                {isZh ? '排序：最多人評分' : 'Sort: Most Reviewed'}
+              </option>
+              <option value="verified" className="bg-[#15181e]">
+                {isZh ? '排序：已認證優先' : 'Sort: Verified First'}
+              </option>
+              <option value="name" className="bg-[#15181e]">
+                {isZh ? '排序：分店名稱' : 'Sort: Name'}
+              </option>
+            </select>
+          </div>
         </div>
 
+        {/* Region Filter */}
         <div className="flex flex-wrap items-center gap-2">
           {(
             [
@@ -422,6 +786,38 @@ export default function GymsModule({ locale }: Props) {
           ))}
         </div>
 
+        {/* Dynamic Sub-District Pills when a region is selected */}
+        {regionDistricts.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() => setDistrictFilter('all')}
+              className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                districtFilter === 'all'
+                  ? 'bg-red-600/25 text-white border border-red-500/50'
+                  : 'bg-[#0f1217] text-[#9aa3b2] border border-white/10 hover:text-white'
+              }`}
+            >
+              {isZh ? '全區' : 'All Districts'}
+            </button>
+            {regionDistricts.map(([dist, cnt]) => (
+              <button
+                key={dist}
+                type="button"
+                onClick={() => setDistrictFilter(dist === districtFilter ? 'all' : dist)}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-medium ${
+                  districtFilter === dist
+                    ? 'bg-red-600/25 text-white border border-red-500/50'
+                    : 'bg-[#0f1217] text-[#9aa3b2] border border-white/10 hover:text-white'
+                }`}
+              >
+                {dist} ({cnt})
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Secondary Filter Chips */}
         <div className="flex flex-wrap gap-2 border-t border-white/5 pt-3">
           <button
             type="button"
@@ -480,8 +876,8 @@ export default function GymsModule({ locale }: Props) {
         </span>
         <span className="text-[11px] text-[#6b7485]">
           {isZh
-            ? '未經場主認證之收費、鎂粉及器材資料不予公開，僅開放健力友好度評分'
-            : 'Unverified fees, chalk rules & specs are hidden; community PL-friendly ratings are open'}
+            ? '點擊場地查看多維度健力評分與舉友短評 · 未認證收費／器材不予公開'
+            : 'Tap any gym for detailed ratings & reviews · Unverified specs are hidden'}
         </span>
       </div>
 
@@ -495,11 +891,16 @@ export default function GymsModule({ locale }: Props) {
               const rating = getDisplayRating(gym);
               const myStar = userRatings[gym.id] ?? 0;
               const isFav = favorites.includes(gym.id);
+              const sum = ratingSummaries[gym.id];
               return (
                 <div key={gym.id} className="surface-card flex flex-col justify-between rounded-xl p-5">
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => setActiveGymId(gym.id)}
+                        className="min-w-0 flex-1 text-left group"
+                      >
                         <div className="mb-1 flex flex-wrap items-center gap-1.5">
                           <span className="rounded bg-white/10 px-2 py-0.5 text-[10px] font-bold text-white">
                             {isZh ? CHAIN_LABELS[gym.chain].zh : CHAIN_LABELS[gym.chain].en}
@@ -515,12 +916,15 @@ export default function GymsModule({ locale }: Props) {
                             </span>
                           )}
                         </div>
-                        <h2 className="text-base font-bold text-white">{isZh ? gym.nameZh : gym.nameEn}</h2>
+                        <h2 className="text-base font-bold text-white group-hover:text-red-400 transition">
+                          {isZh ? gym.nameZh : gym.nameEn}
+                        </h2>
                         <div className="mt-1 flex items-center gap-1.5 text-xs text-[#9aa3b2]">
                           <MapPin className="h-3.5 w-3.5 shrink-0 text-red-500" />
-                          <span>{isZh ? gym.mtrZh : gym.mtrEn}</span>
+                          <span className="line-clamp-1">{isZh ? gym.mtrZh : gym.mtrEn}</span>
                         </div>
-                      </div>
+                      </button>
+
                       <div className="flex shrink-0 items-center gap-1.5">
                         <button
                           type="button"
@@ -569,7 +973,7 @@ export default function GymsModule({ locale }: Props) {
                             type="button"
                             onClick={() => handleRateGym(gym.id, star)}
                             className="p-0.5 transition hover:scale-110"
-                            title={`${star} ★`}
+                            title={user ? `${star} ★` : isZh ? '登入後評分' : 'Sign in to rate'}
                           >
                             <Star
                               className={`h-4 w-4 ${
@@ -582,6 +986,27 @@ export default function GymsModule({ locale }: Props) {
                         ))}
                       </div>
                     </div>
+
+                    {/* Optional sub-score preview pills if community has rated sub-dimensions */}
+                    {sum && (sum.avg_rack || sum.avg_queue || sum.avg_vibe) && (
+                      <div className="mt-2 flex flex-wrap gap-1.5 text-[10px] text-[#9aa3b2]">
+                        {sum.avg_rack && (
+                          <span className="rounded bg-white/5 px-2 py-0.5">
+                            {isZh ? '深蹲架' : 'Racks'} {sum.avg_rack.toFixed(1)}★
+                          </span>
+                        )}
+                        {sum.avg_queue && (
+                          <span className="rounded bg-white/5 px-2 py-0.5">
+                            {isZh ? '排隊友善' : 'Queue'} {sum.avg_queue.toFixed(1)}★
+                          </span>
+                        )}
+                        {sum.avg_vibe && (
+                          <span className="rounded bg-white/5 px-2 py-0.5">
+                            {isZh ? '氣氛' : 'Vibe'} {sum.avg_vibe.toFixed(1)}★
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     {/* Verified Facts Only: Spec Badges & Notes */}
                     {gym.verified && (
@@ -628,36 +1053,36 @@ export default function GymsModule({ locale }: Props) {
                     )}
                   </div>
 
-                  <div className="mt-4 flex items-center justify-between border-t border-white/5 pt-3 text-xs">
-                    {gym.verified ? (
-                      <span className="font-mono-num text-[#9aa3b2]">
-                        {t.gyms.monthly}: <strong className="text-white">~HK${gym.monthlyHkd}</strong>
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setNewName(isZh ? gym.nameZh : gym.nameEn);
-                          setNewChain(gym.chain);
-                          setNewRegion(gym.region);
-                          setNewDistrict(gym.districtZh);
-                          setNewMtr(gym.mtrZh);
-                          setShowModal(true);
-                        }}
-                        className="text-[11px] text-[#6b7485] underline-offset-2 hover:text-[#9aa3b2] hover:underline"
-                      >
-                        {isZh ? '你是場主？申請認證公開器材與收費' : 'Owner? Verify to publish specs & fees'}
-                      </button>
-                    )}
-                    <a
-                      href={`https://www.google.com/maps/search/?api=1&query=${gym.mapsQuery}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 font-semibold text-blue-400 hover:text-blue-300"
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/5 pt-3 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setActiveGymId(gym.id)}
+                      className="inline-flex items-center gap-1 font-semibold text-[#c7cfdc] hover:text-white"
                     >
-                      {t.gyms.navigate}
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
+                      <MessageSquare className="h-3.5 w-3.5 text-red-400" />
+                      {isZh ? '詳情與短評' : 'Details & Reviews'}
+                    </button>
+
+                    <div className="flex items-center gap-3">
+                      {!gym.verified && (
+                        <button
+                          type="button"
+                          onClick={() => openClaimModal(gym)}
+                          className="text-[11px] text-[#6b7485] underline-offset-2 hover:text-[#9aa3b2] hover:underline"
+                        >
+                          {isZh ? '場主認證' : 'Owner Verify'}
+                        </button>
+                      )}
+                      <a
+                        href={`https://www.google.com/maps/search/?api=1&query=${gym.mapsQuery}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 font-semibold text-blue-400 hover:text-blue-300"
+                      >
+                        {t.gyms.navigate}
+                        <ExternalLink className="h-3.5 w-3.5" />
+                      </a>
+                    </div>
                   </div>
                 </div>
               );
@@ -687,13 +1112,37 @@ export default function GymsModule({ locale }: Props) {
         </>
       )}
 
-      {/* Owner Submission + Verification Modal */}
+      {/* Gym Detail & Multi-Dimension Rating / Review Modal */}
+      {activeGym && (
+        <GymDetailModal
+          gym={activeGym}
+          locale={locale}
+          summary={ratingSummaries[activeGym.id]}
+          isFav={favorites.includes(activeGym.id)}
+          onToggleFav={() => toggleFavorite(activeGym.id)}
+          onRequestAuth={() => onOpenAuth?.()}
+          onClaimGym={(g) => openClaimModal(g)}
+          onRatingSubmitted={(gid, st) => {
+            setUserRatings((prev) => ({ ...prev, [gid]: st }));
+            refreshFromCloud();
+          }}
+          onClose={() => setActiveGymId(null)}
+        />
+      )}
+
+      {/* Owner Submission / Claim Verification Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-          <div className="surface-card w-full max-w-md rounded-xl p-5">
+          <div className="surface-card max-h-[90vh] w-full max-w-md overflow-y-auto rounded-xl p-5">
             <div className="mb-3 flex items-center justify-between">
               <h2 className="text-base font-bold text-white">
-                {isZh ? '場主申請上架（認證審核制）' : 'Owner Gym Submission (Verification Required)'}
+                {claimTargetId
+                  ? isZh
+                    ? '場主認領認證（更新器材與收費）'
+                    : 'Claim & Verify Existing Gym'
+                  : isZh
+                    ? '場主申請上架（認證審核制）'
+                    : 'Owner Gym Submission (Verification Required)'}
               </h2>
               <button
                 type="button"
@@ -705,8 +1154,8 @@ export default function GymsModule({ locale }: Props) {
             </div>
             <p className="mb-3 rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
               {isZh
-                ? '為確保場地資料真實可靠，場主提交後需經核實商業登記（BR）或官方 IG 認證方可公開上線。'
-                : 'To keep listings trustworthy, owner submissions stay pending until BR or official IG verification is approved.'}
+                ? '為確保場地資料真實可靠，提交後需由管理員核實商業登記（BR）或官方 IG，通過認證後方會公開器材、收費與試玩聯絡。'
+                : 'Submissions remain pending until an admin verifies your BR or official IG via /admin.'}
             </p>
             <form onSubmit={handleSubmitGym} className="space-y-3">
               <div>
@@ -771,7 +1220,18 @@ export default function GymsModule({ locale }: Props) {
                   />
                 </div>
                 <div>
-                  <label className="mb-1 block text-xs text-[#9aa3b2]">{t.gyms.dropIn} (HK$)</label>
+                  <label className="mb-1 block text-xs text-[#9aa3b2]">{t.gyms.mtr}</label>
+                  <input
+                    value={newMtr}
+                    onChange={(e) => setNewMtr(e.target.value)}
+                    className="input-iron w-full rounded-lg px-3 py-2 text-sm"
+                    placeholder="地址 / 港鐵出口"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs text-[#9aa3b2]">{t.gyms.dropIn} (HK$, 0=會員制)</label>
                   <input
                     type="number"
                     value={newDropIn}
@@ -779,35 +1239,72 @@ export default function GymsModule({ locale }: Props) {
                     className="input-iron font-mono-num w-full rounded-lg px-3 py-2 text-sm"
                   />
                 </div>
+                <div>
+                  <label className="mb-1 block text-xs text-[#9aa3b2]">{isZh ? '月費參考 (HK$)' : 'Monthly (HK$)'}</label>
+                  <input
+                    type="number"
+                    value={newMonthly}
+                    onChange={(e) => setNewMonthly(Number(e.target.value))}
+                    className="input-iron font-mono-num w-full rounded-lg px-3 py-2 text-sm"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="mb-1 block text-xs text-[#9aa3b2]">{isZh ? 'WhatsApp 查詢（選填）' : 'WhatsApp (opt)'}</label>
+                  <input
+                    value={newWhatsapp}
+                    onChange={(e) => setNewWhatsapp(e.target.value)}
+                    className="input-iron w-full rounded-lg px-3 py-2 text-sm"
+                    placeholder="85291234567"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-[#9aa3b2]">{isZh ? '官方 IG（選填）' : 'Instagram (opt)'}</label>
+                  <input
+                    value={newIg}
+                    onChange={(e) => setNewIg(e.target.value)}
+                    className="input-iron w-full rounded-lg px-3 py-2 text-sm"
+                    placeholder="@yourgym_hk"
+                  />
+                </div>
               </div>
               <div>
-                <label className="mb-1 block text-xs text-[#9aa3b2]">{t.gyms.mtr}</label>
+                <label className="mb-1 block text-xs text-[#9aa3b2]">{isZh ? '營業時間（選填）' : 'Opening Hours (opt)'}</label>
                 <input
-                  value={newMtr}
-                  onChange={(e) => setNewMtr(e.target.value)}
+                  value={newOpeningHours}
+                  onChange={(e) => setNewOpeningHours(e.target.value)}
                   className="input-iron w-full rounded-lg px-3 py-2 text-sm"
-                  placeholder="荃灣西站 5 分鐘"
+                  placeholder="24 小時 / 07:00 - 23:00"
                 />
               </div>
-              <div className="flex gap-4 text-xs text-[#d4dae4]">
+              <div className="flex flex-wrap gap-3 text-xs text-[#d4dae4]">
                 <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={newChalk}
-                    onChange={(e) => setNewChalk(e.target.checked)}
-                    className="accent-red-600"
-                  />
+                  <input type="checkbox" checked={newChalk} onChange={(e) => setNewChalk(e.target.checked)} className="accent-red-600" />
                   {isZh ? '准用乾鎂粉' : 'Dry Chalk OK'}
                 </label>
                 <label className="flex cursor-pointer items-center gap-1.5">
-                  <input
-                    type="checkbox"
-                    checked={newCombo}
-                    onChange={(e) => setNewCombo(e.target.checked)}
-                    className="accent-red-600"
-                  />
+                  <input type="checkbox" checked={newCombo} onChange={(e) => setNewCombo(e.target.checked)} className="accent-red-600" />
                   Combo Rack
                 </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input type="checkbox" checked={newCalibrated} onChange={(e) => setNewCalibrated(e.target.checked)} className="accent-red-600" />
+                  Calibrated kg
+                </label>
+                <label className="flex cursor-pointer items-center gap-1.5">
+                  <input type="checkbox" checked={new24h} onChange={(e) => setNew24h(e.target.checked)} className="accent-red-600" />
+                  24H
+                </label>
+              </div>
+              <div>
+                <label className="mb-1 block text-xs text-[#9aa3b2]">{isZh ? '場地器材簡介（選填）' : 'Equipment Notes (opt)'}</label>
+                <textarea
+                  rows={2}
+                  value={newNote}
+                  onChange={(e) => setNewNote(e.target.value)}
+                  className="input-iron w-full rounded-lg px-3 py-2 text-xs"
+                  placeholder="例：Eleiko Combo Rack x2、Rogue Ohio Power Bar、硬舉台"
+                />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-semibold text-amber-300">
@@ -817,8 +1314,8 @@ export default function GymsModule({ locale }: Props) {
                   required
                   value={newProof}
                   onChange={(e) => setNewProof(e.target.value)}
-                  className="input-iron w-full rounded-lg px-3 py-2 text-sm"
-                  placeholder="例：IG @tw_iron_club / BR #12345678"
+                  className="input-iron w-full rounded-lg border-amber-500/40 px-3 py-2 text-sm"
+                  placeholder="例：BR 12345678 / @hk_iron_gym"
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">

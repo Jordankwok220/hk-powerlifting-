@@ -173,7 +173,9 @@ export default function HKBarbellApp() {
           {activeTab === 'tools' && (
             <CalculatorsModule locale={locale} unit={unit} syncedSbd={syncedSbd} />
           )}
-          {activeTab === 'gyms' && <GymsModule locale={locale} />}
+          {activeTab === 'gyms' && (
+            <GymsModule locale={locale} onOpenAuth={() => setShowAuthModal(true)} />
+          )}
           {activeTab === 'meets' && (
             <MeetsRecordsModule locale={locale} unit={unit} syncedSbd={syncedSbd} />
           )}
