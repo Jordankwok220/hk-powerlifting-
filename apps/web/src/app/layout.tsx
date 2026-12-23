@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Space_Grotesk, Noto_Sans_TC, JetBrains_Mono } from "next/font/google";
 import { AuthProvider } from "@/components/AuthContext";
+import { Analytics } from "@vercel/analytics/next";
 import "./globals.css";
 
 const spaceGrotesk = Space_Grotesk({
@@ -87,6 +88,7 @@ export default function RootLayout({
     >
       <body className="min-h-screen antialiased selection:bg-red-600/30 selection:text-white">
         <AuthProvider>{children}</AuthProvider>
+        <Analytics />
       </body>
     </html>
   );
