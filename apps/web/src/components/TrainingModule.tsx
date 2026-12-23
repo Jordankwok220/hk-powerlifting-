@@ -147,9 +147,18 @@ interface Props {
   unit: WeightUnit;
   onSyncSbdBest?: (best: SbdBestKg) => void;
   onTriggerSoftGate?: (reason: { titleZh: string; titleEn: string; descZh: string; descEn: string }) => void;
+  initialOpenProgramGen?: boolean;
+  onConsumedInitialProgramGen?: () => void;
 }
 
-export default function TrainingModule({ locale, unit, onSyncSbdBest, onTriggerSoftGate }: Props) {
+export default function TrainingModule({
+  locale,
+  unit,
+  onSyncSbdBest,
+  onTriggerSoftGate,
+  initialOpenProgramGen,
+  onConsumedInitialProgramGen,
+}: Props) {
   const { user } = useAuth();
   const t = DICTIONARY[locale];
   const isZh = locale === 'zh-HK';
@@ -166,6 +175,14 @@ export default function TrainingModule({ locale, unit, onSyncSbdBest, onTriggerS
 
   // Program generator modal state
   const [showProgramGen, setShowProgramGen] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (initialOpenProgramGen) {
+      setViewMode('calendar');
+      setShowProgramGen(true);
+      onConsumedInitialProgramGen?.();
+    }
+  }, [initialOpenProgramGen, onConsumedInitialProgramGen]);
 
   // Custom exercise modal state
   const [showExModal, setShowExModal] = useState<boolean>(false);

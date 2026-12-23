@@ -36,16 +36,57 @@ export default function HKBarbellApp() {
   const [inAppInfo, setInAppInfo] = useState<InAppBrowserInfo>({ isInApp: false, appName: null });
   const [dismissedInAppBar, setDismissedInAppBar] = useState(false);
   const [softGateBanner, setSoftGateBanner] = useState<SoftGateReason | null>(null);
+  const [initialGymId, setInitialGymId] = useState<string | null>(null);
+  const [initialMapView, setInitialMapView] = useState(false);
+  const [initialOpenProgramGen, setInitialOpenProgramGen] = useState(false);
 
   const t = DICTIONARY[locale];
   const isZh = locale === 'zh-HK';
 
   useEffect(() => {
     setInAppInfo(detectInAppBrowser());
-    if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-      navigator.serviceWorker.register('/sw.js').catch(() => {
-        // ignore SW registration errors in dev
-      });
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tabParam = params.get('tab');
+      const gymParam = params.get('gym');
+      const genParam = params.get('gen');
+      const mapParam = params.get('map');
+      const utmSource = params.get('utm_source');
+      const utmCampaign = params.get('utm_campaign');
+
+      if (utmSource) {
+        try {
+          sessionStorage.setItem(
+            'hkbarbell_utm_v1',
+            JSON.stringify({ source: utmSource, campaign: utmCampaign || '', ts: Date.now() }),
+          );
+        } catch {
+          // ignore
+        }
+      }
+
+      if (gymParam) {
+        setActiveTab('gyms');
+        setInitialGymId(gymParam);
+      } else if (tabParam === 'gyms' || tabParam === 'tools' || tabParam === 'train' || tabParam === 'meets') {
+        setActiveTab(tabParam);
+      }
+
+      if (mapParam === '1' || mapParam === 'true') {
+        setActiveTab('gyms');
+        setInitialMapView(true);
+      }
+
+      if (genParam === '1' || genParam === 'true') {
+        setActiveTab('train');
+        setInitialOpenProgramGen(true);
+      }
+
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.register('/sw.js').catch(() => {
+          // ignore SW registration errors in dev
+        });
+      }
     }
   }, []);
 
@@ -406,6 +447,8 @@ export default function HKBarbellApp() {
               unit={unit}
               onSyncSbdBest={setSyncedSbd}
               onTriggerSoftGate={handleTriggerSoftGate}
+              initialOpenProgramGen={initialOpenProgramGen}
+              onConsumedInitialProgramGen={() => setInitialOpenProgramGen(false)}
             />
           )}
           {activeTab === 'tools' && (
@@ -414,6 +457,9 @@ export default function HKBarbellApp() {
           {activeTab === 'gyms' && (
             <GymsModule
               locale={locale}
+              initialGymId={initialGymId}
+              initialMapView={initialMapView}
+              onConsumedInitialGym={() => setInitialGymId(null)}
               onOpenAuth={() =>
                 openAuthModal(
                   'signup',

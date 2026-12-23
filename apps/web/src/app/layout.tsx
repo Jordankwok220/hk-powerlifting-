@@ -22,10 +22,50 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "港力 HKBarbell | 香港健力選手專屬訓練與比賽平台",
+  metadataBase: new URL("https://hk-powerlifting.vercel.app"),
+  title: "港力 HKBarbell | 全港 256 間健身室健力評分地圖 ＋ 一鍵課表",
   description:
-    "專為香港健力社群而設：SBD 訓練日誌、IPF GL & DOTS 計算器、校準槓片配重、比賽試舉規劃、香港鐵館場地指南、HKWPA 賽事日曆及香港紀錄庫。",
+    "香港健力免費工具箱：全港 256 間健身室（24/7、Anytime、Snap、EFX24、GO24、Pure、獨立鐵館）地政署地圖＋港鐵搵場評分、一鍵生成 Candito / 5/3/1 課表、IPF 槓片配重與 GL/RPE 計算器。",
+  keywords: [
+    "香港健力",
+    "HKBarbell",
+    "港力",
+    "香港健身室評分",
+    "24/7 Fitness 深蹲架",
+    "Anytime Fitness 香港",
+    "Snap Fitness 香港",
+    "EFX24",
+    "IPF GL Points",
+    "Candito 6-Week",
+    "5/3/1 課表",
+    "HKWPA",
+    "SBD 訓練日誌",
+  ],
   manifest: "/manifest.json",
+  openGraph: {
+    type: "website",
+    locale: "zh_HK",
+    url: "https://hk-powerlifting.vercel.app",
+    siteName: "港力 HKBarbell",
+    title: "港力 HKBarbell｜全港 256 間健身室健力評分地圖 ＋ 一鍵課表",
+    description:
+      "免費免下載！查全港 256 間 24/7・Anytime・Snap・EFX24・獨立鐵館健力評分與港鐵步行地圖，一鍵生成 3–6 週經典健力課表自動填滿月曆。",
+    images: [
+      {
+        url: "/og-image.png",
+        width: 1200,
+        height: 630,
+        alt: "港力 HKBarbell — 全港 256 間健身室健力評分地圖與一鍵健力課表",
+      },
+    ],
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "港力 HKBarbell｜全港 256 間健身室健力評分地圖 ＋ 一鍵課表",
+    description:
+      "香港健力免費工具箱：GPS／港鐵站搵場地圖、實名健力評分、Candito / 5/3/1 一鍵課表、IPF 槓片計算器。",
+    images: ["/og-image.png"],
+  },
 };
 
 export const viewport: Viewport = {

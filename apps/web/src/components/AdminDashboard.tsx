@@ -14,6 +14,10 @@ import {
   Database,
   LogOut,
   Lock,
+  Users,
+  Star,
+  Dumbbell,
+  TrendingUp,
 } from 'lucide-react';
 import { useAuth } from './AuthContext';
 import { getSupabaseClient, type DbGymRow } from '@/lib/supabase';
@@ -109,6 +113,15 @@ function mapLocalGym(g: HkGym): ReviewGymItem {
   };
 }
 
+interface GrowthStats {
+  totalMembers: number;
+  newMembers7d: number;
+  totalRatings: number;
+  ratedGymsCount: number;
+  totalWorkoutSets: number;
+  loaded: boolean;
+}
+
 export default function AdminDashboard() {
   const { user, loading, cloudEnabled, signInDemo, signOut } = useAuth();
   const [items, setItems] = useState<ReviewGymItem[]>([]);
@@ -117,10 +130,57 @@ export default function AdminDashboard() {
   const [search, setSearch] = useState('');
   const [notesDraft, setNotesDraft] = useState<Record<string, string>>({});
   const [toast, setToast] = useState('');
+  const [growthStats, setGrowthStats] = useState<GrowthStats>({
+    totalMembers: 0,
+    newMembers7d: 0,
+    totalRatings: 0,
+    ratedGymsCount: 0,
+    totalWorkoutSets: 0,
+    loaded: false,
+  });
 
   const flashToast = (msg: string) => {
     setToast(msg);
     setTimeout(() => setToast(''), 2800);
+  };
+
+  const loadGrowthStats = async () => {
+    const supabase = getSupabaseClient();
+    if (!supabase || !user || user.id.startsWith('demo-')) {
+      setGrowthStats((prev) => ({ ...prev, loaded: true }));
+      return;
+    }
+    try {
+      const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+      const [
+        { count: totalMembers },
+        { count: newMembers7d },
+        { count: totalRatings },
+        { data: ratingSummaries },
+        { count: totalWorkoutSets },
+      ] = await Promise.all([
+        supabase.from('profiles').select('id', { count: 'exact', head: true }),
+        supabase.from('profiles').select('id', { count: 'exact', head: true }).gte('created_at', sevenDaysAgo),
+        supabase.from('gym_ratings').select('gym_id', { count: 'exact', head: true }),
+        supabase.from('gym_rating_summary').select('gym_id, rating_count'),
+        supabase.from('workout_sets').select('id', { count: 'exact', head: true }),
+      ]);
+
+      const ratedGymsCount = Array.isArray(ratingSummaries)
+        ? ratingSummaries.filter((r) => Number(r.rating_count) > 0).length
+        : 0;
+
+      setGrowthStats({
+        totalMembers: totalMembers ?? 0,
+        newMembers7d: newMembers7d ?? 0,
+        totalRatings: totalRatings ?? 0,
+        ratedGymsCount,
+        totalWorkoutSets: totalWorkoutSets ?? 0,
+        loaded: true,
+      });
+    } catch {
+      setGrowthStats((prev) => ({ ...prev, loaded: true }));
+    }
   };
 
   const loadGyms = async () => {
@@ -161,6 +221,7 @@ export default function AdminDashboard() {
   useEffect(() => {
     if (!loading && user?.role === 'admin') {
       loadGyms();
+      loadGrowthStats();
     } else if (!loading) {
       setFetching(false);
     }
@@ -413,7 +474,72 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* KPI Cards */}
+        {/* Live Growth & Traction KPIs */}
+        <section className="space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#9aa3b2]">
+              <TrendingUp className="h-3.5 w-3.5 text-red-400" />
+              <span>實時用戶增長數據（Live Growth KPIs）</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                loadGrowthStats();
+                loadGyms();
+              }}
+              className="btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold"
+            >
+              <RotateCcw className="h-3 w-3" />
+              重新整理數據
+            </button>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="surface-card rounded-xl border border-sky-500/25 p-4">
+              <div className="flex items-center justify-between text-xs text-[#9aa3b2]">
+                <span>總註冊會員（Profiles）</span>
+                <Users className="h-4 w-4 text-sky-400" />
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="font-mono-num text-2xl font-bold text-white">
+                  {growthStats.loaded ? growthStats.totalMembers : '…'}
+                </span>
+                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-bold text-sky-300">
+                  近 7 日 +{growthStats.newMembers7d}
+                </span>
+              </div>
+            </div>
+
+            <div className="surface-card rounded-xl border border-yellow-500/25 p-4">
+              <div className="flex items-center justify-between text-xs text-[#9aa3b2]">
+                <span>香港場地實名評分</span>
+                <Star className="h-4 w-4 text-yellow-400" />
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="font-mono-num text-2xl font-bold text-yellow-400">
+                  {growthStats.loaded ? growthStats.totalRatings : '…'}
+                </span>
+                <span className="text-[11px] text-[#9aa3b2]">
+                  覆蓋 {growthStats.ratedGymsCount} 間分店
+                </span>
+              </div>
+            </div>
+
+            <div className="surface-card rounded-xl border border-emerald-500/25 p-4">
+              <div className="flex items-center justify-between text-xs text-[#9aa3b2]">
+                <span>雲端訓練日誌組數</span>
+                <Dumbbell className="h-4 w-4 text-emerald-400" />
+              </div>
+              <div className="mt-1.5 flex items-baseline gap-2">
+                <span className="font-mono-num text-2xl font-bold text-emerald-400">
+                  {growthStats.loaded ? growthStats.totalWorkoutSets.toLocaleString() : '…'}
+                </span>
+                <span className="text-[11px] text-[#9aa3b2]">總紀錄組數</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Gym Approval Queue KPI Cards */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="surface-card rounded-xl p-4">
             <div className="text-xs text-[#9aa3b2]">待審核申請</div>

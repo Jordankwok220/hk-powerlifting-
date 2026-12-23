@@ -199,11 +199,29 @@ export default function GymDetailModal({
   };
 
   const handleShare = async () => {
-    const text = `${isZh ? gym.nameZh : gym.nameEn} — ${isZh ? gym.mtrZh : gym.mtrEn} (${typeof window !== 'undefined' ? window.location.origin : ''})`;
+    const origin =
+      typeof window !== 'undefined' ? window.location.origin : 'https://hk-powerlifting.vercel.app';
+    const shareUrl = `${origin}/?gym=${encodeURIComponent(gym.id)}`;
+    const ratingSnippet =
+      totalCount > 0 ? ` (${avgRating.toFixed(1)}★ · ${totalCount} 評分)` : '';
+    const shareTitle = `${isZh ? gym.nameZh : gym.nameEn}｜港力 HKBarbell`;
+    const shareText = isZh
+      ? `🏋️ ${gym.nameZh}${ratingSnippet} — 香港健力友好度評分＆港鐵步行地圖：`
+      : `🏋️ ${gym.nameEn}${ratingSnippet} — HK Powerlifting-Friendly rating & MTR map:`;
+
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: shareTitle, text: shareText, url: shareUrl });
+        return;
+      } catch {
+        // User cancelled or share unsupported — fall back to clipboard copy
+      }
+    }
+
     try {
-      await navigator.clipboard.writeText(text);
+      await navigator.clipboard.writeText(`${shareText} ${shareUrl}`);
       setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
+      setTimeout(() => setCopied(false), 2200);
     } catch {
       // ignore
     }
@@ -257,7 +275,7 @@ export default function GymDetailModal({
             <button
               type="button"
               onClick={handleShare}
-              title={isZh ? '複製場地資料' : 'Copy info'}
+              title={isZh ? '分享此場地直達連結' : 'Share direct gym link'}
               className="rounded-lg border border-white/10 bg-[#0f1217] p-2 text-[#9aa3b2] hover:text-white"
             >
               {copied ? <Check className="h-4 w-4 text-emerald-400" /> : <Share2 className="h-4 w-4" />}
@@ -494,7 +512,25 @@ export default function GymDetailModal({
               </div>
 
               {statusMsg && (
-                <div className="text-xs font-semibold text-emerald-400">{statusMsg}</div>
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs font-semibold text-emerald-300">
+                  <span>{statusMsg}</span>
+                  {statusMsg.startsWith('✓') && (
+                    <button
+                      type="button"
+                      onClick={handleShare}
+                      className="inline-flex items-center gap-1 rounded-md bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-200 hover:bg-emerald-500/30"
+                    >
+                      {copied ? <Check className="h-3 w-3" /> : <Share2 className="h-3 w-3" />}
+                      {copied
+                        ? isZh
+                          ? '已複製連結'
+                          : 'Copied'
+                        : isZh
+                          ? '分享給同場操友一齊評'
+                          : 'Share w/ Gym Buddies'}
+                    </button>
+                  )}
+                </div>
               )}
 
               <button

@@ -45,6 +45,9 @@ import HkGymMap, { type GymMapPoint, type MapAnchor } from './HkGymMap';
 
 interface Props {
   locale: Locale;
+  initialGymId?: string | null;
+  initialMapView?: boolean;
+  onConsumedInitialGym?: () => void;
   onOpenAuth?: () => void;
   onTriggerSoftGate?: (reason: { titleZh: string; titleEn: string; descZh: string; descEn: string }) => void;
 }
@@ -90,7 +93,14 @@ function dbRowToHkGym(row: DbGymRow): HkGym {
   };
 }
 
-export default function GymsModule({ locale, onOpenAuth, onTriggerSoftGate }: Props) {
+export default function GymsModule({
+  locale,
+  initialGymId,
+  initialMapView,
+  onConsumedInitialGym,
+  onOpenAuth,
+  onTriggerSoftGate,
+}: Props) {
   const { user } = useAuth();
   const t = DICTIONARY[locale];
   const isZh = locale === 'zh-HK';
@@ -115,7 +125,7 @@ export default function GymsModule({ locale, onOpenAuth, onTriggerSoftGate }: Pr
   const [cloudSynced, setCloudSynced] = useState(false);
 
   // GPS + MTR + Interactive Map state
-  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'map'>(initialMapView ? 'map' : 'list');
   const [userCoords, setUserCoords] = useState<{ lat: number; lng: number } | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState('');
@@ -126,6 +136,21 @@ export default function GymsModule({ locale, onOpenAuth, onTriggerSoftGate }: Pr
 
   // Active gym detail modal
   const [activeGymId, setActiveGymId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialMapView) {
+      setViewMode('map');
+    }
+  }, [initialMapView]);
+
+  useEffect(() => {
+    if (!initialGymId) return;
+    const found = gyms.find((g) => g.id === initialGymId);
+    if (found) {
+      setActiveGymId(found.id);
+      onConsumedInitialGym?.();
+    }
+  }, [initialGymId, gyms, onConsumedInitialGym]);
 
   // Owner submission / claim modal + Pending status drawer
   const [showModal, setShowModal] = useState(false);
