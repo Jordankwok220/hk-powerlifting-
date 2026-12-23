@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { Space_Grotesk, Noto_Sans_TC, JetBrains_Mono } from "next/font/google";
+import { Analytics } from "@vercel/analytics/next";
 import { AuthProvider } from "@/components/AuthContext";
 import "./globals.css";
 
@@ -87,6 +88,7 @@ export default function RootLayout({
     >
       <body className="min-h-screen antialiased selection:bg-red-600/30 selection:text-white">
         <AuthProvider>{children}</AuthProvider>
+        <Analytics />
       </body>
     </html>
   );
